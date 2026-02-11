@@ -1,10 +1,32 @@
 "use client";
 
 import { startRegistration } from "@simplewebauthn/browser";
+import {
+  Fingerprint,
+  KeyRound,
+  LoaderCircle,
+  QrCode,
+  Shield,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCurrentUser } from "@/hooks/use-current-user";
+import { authFetch } from "@/lib/auth/client";
+import { parseApiError } from "@/lib/auth/parse-api-error";
 
 type PasskeyDevice = {
   id: string;
@@ -15,250 +37,422 @@ type PasskeyDevice = {
   lastUsedAt: string | null;
 };
 
+type ApiPayload<T> = {
+  ok: boolean;
+  data?: T;
+  message?: string;
+};
+
+type BannerState = {
+  variant: "default" | "destructive";
+  text: string;
+} | null;
+
 export default function SecurityPage() {
   const { user, isLoading, isAuthenticated, refetch } = useCurrentUser();
+
   const [totpCode, setTotpCode] = useState("");
   const [disablePassword, setDisablePassword] = useState("");
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [backupCodes, setBackupCodes] = useState<string[]>([]);
   const [passkeys, setPasskeys] = useState<PasskeyDevice[]>([]);
-  const [message, setMessage] = useState<string | null>(null);
+  const [banner, setBanner] = useState<BannerState>(null);
+  const [isPasskeysLoading, setIsPasskeysLoading] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
 
-  useEffect(() => {
-    async function loadPasskeys() {
-      const response = await fetch("/api/auth/passkeys");
+  const isBusy = useCallback(
+    (key: string) => busyAction !== null && busyAction === key,
+    [busyAction]
+  );
+
+  const canLoadSecurityData = useMemo(
+    () => Boolean(isAuthenticated && user),
+    [isAuthenticated, user]
+  );
+
+  const loadPasskeys = useCallback(async () => {
+    if (!canLoadSecurityData) {
+      setPasskeys([]);
+      return;
+    }
+
+    setIsPasskeysLoading(true);
+
+    try {
+      const response = await authFetch("/api/auth/passkeys");
+
       if (!response.ok) {
+        const parsed = await parseApiError(response, "Не удалось получить список passkeys");
+        setBanner({ variant: "destructive", text: parsed.message });
         return;
       }
-      const payload = await response.json();
+
+      const payload = (await response.json()) as ApiPayload<PasskeyDevice[]>;
       setPasskeys(payload.data ?? []);
+    } finally {
+      setIsPasskeysLoading(false);
+    }
+  }, [canLoadSecurityData]);
+
+  useEffect(() => {
+    if (!canLoadSecurityData) {
+      return;
     }
 
     void loadPasskeys();
-  }, []);
+  }, [canLoadSecurityData, loadPasskeys]);
 
-  if (isLoading) {
-    return <main className="p-8">Загрузка...</main>;
+  async function runAction(key: string, action: () => Promise<void>) {
+    if (busyAction) {
+      return;
+    }
+
+    setBanner(null);
+    setBusyAction(key);
+
+    try {
+      await action();
+    } catch {
+      setBanner({ variant: "destructive", text: "Ошибка сети. Повторите попытку." });
+    } finally {
+      setBusyAction(null);
+    }
   }
 
-  if (!isAuthenticated || !user) {
+  async function setupTwoFactor() {
+    await runAction("setup-2fa", async () => {
+      const response = await authFetch("/api/auth/2fa/setup", { method: "POST" });
+
+      if (!response.ok) {
+        const parsed = await parseApiError(response, "Не удалось настроить 2FA");
+        setBanner({ variant: "destructive", text: parsed.message });
+        return;
+      }
+
+      const payload = (await response.json()) as ApiPayload<{
+        qrDataUrl: string;
+        backupCodes: string[];
+      }>;
+
+      setQrDataUrl(payload.data?.qrDataUrl ?? null);
+      setBackupCodes(payload.data?.backupCodes ?? []);
+      setBanner({ variant: "default", text: "Сканируйте QR и подтвердите кодом ниже." });
+      toast.success("Новые данные 2FA подготовлены");
+    });
+  }
+
+  async function confirmTwoFactor() {
+    await runAction("confirm-2fa", async () => {
+      const response = await authFetch("/api/auth/2fa/confirm", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: totpCode }),
+      });
+
+      if (!response.ok) {
+        const parsed = await parseApiError(response, "Не удалось подтвердить 2FA");
+        setBanner({ variant: "destructive", text: parsed.message });
+        return;
+      }
+
+      setTotpCode("");
+      setBanner({ variant: "default", text: "2FA включена" });
+      toast.success("2FA включена");
+      await refetch();
+    });
+  }
+
+  async function disableTwoFactor() {
+    await runAction("disable-2fa", async () => {
+      const response = await authFetch("/api/auth/2fa/disable", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password: disablePassword }),
+      });
+
+      if (!response.ok) {
+        const parsed = await parseApiError(response, "Не удалось отключить 2FA");
+        setBanner({ variant: "destructive", text: parsed.message });
+        return;
+      }
+
+      setDisablePassword("");
+      setBanner({ variant: "default", text: "2FA отключена" });
+      toast.success("2FA отключена");
+      await refetch();
+    });
+  }
+
+  async function addPasskey() {
+    await runAction("add-passkey", async () => {
+      const optionsRes = await authFetch("/api/auth/passkeys/register/options", {
+        method: "POST",
+      });
+
+      if (!optionsRes.ok) {
+        const parsed = await parseApiError(optionsRes, "Не удалось начать регистрацию passkey");
+        setBanner({ variant: "destructive", text: parsed.message });
+        return;
+      }
+
+      const optionsPayload = (await optionsRes.json()) as ApiPayload<Record<string, unknown>>;
+
+      if (!optionsPayload.ok || !optionsPayload.data) {
+        setBanner({ variant: "destructive", text: optionsPayload.message ?? "Некорректные данные" });
+        return;
+      }
+
+      const registration = await startRegistration({
+        optionsJSON: optionsPayload.data as unknown as Parameters<
+          typeof startRegistration
+        >[0]["optionsJSON"],
+      });
+
+      const verifyRes = await authFetch("/api/auth/passkeys/register/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ credential: registration, name: "My Passkey" }),
+      });
+
+      if (!verifyRes.ok) {
+        const parsed = await parseApiError(verifyRes, "Не удалось сохранить passkey");
+        setBanner({ variant: "destructive", text: parsed.message });
+        return;
+      }
+
+      await loadPasskeys();
+      await refetch();
+      setBanner({ variant: "default", text: "Passkey добавлен" });
+      toast.success("Passkey добавлен");
+    });
+  }
+
+  async function deletePasskey(id: string) {
+    await runAction(`delete-passkey-${id}`, async () => {
+      const response = await authFetch(`/api/auth/passkeys/${id}`, {
+        method: "DELETE",
+      });
+
+      if (!response.ok) {
+        const parsed = await parseApiError(response, "Не удалось удалить passkey");
+        setBanner({ variant: "destructive", text: parsed.message });
+        return;
+      }
+
+      setPasskeys((prev) => prev.filter((item) => item.id !== id));
+      await refetch();
+      toast.success("Passkey удален");
+    });
+  }
+
+  if (isLoading) {
     return (
-      <main className="p-8 text-sm text-zinc-700">
-        Для управления безопасностью необходимо войти в систему.
+      <main className="mx-auto flex min-h-screen w-full max-w-5xl px-4 py-10 sm:px-6">
+        <Card className="w-full border-border/60 bg-card/90">
+          <CardHeader>
+            <Skeleton className="h-7 w-60" />
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-40 w-full" />
+          </CardContent>
+        </Card>
       </main>
     );
   }
 
-  async function setupTwoFactor() {
-    setMessage(null);
-    const response = await fetch("/api/auth/2fa/setup", { method: "POST" });
-    const payload = await response.json();
-
-    if (!response.ok || !payload.ok) {
-      setMessage(payload.message ?? "Не удалось настроить 2FA");
-      return;
-    }
-
-    setQrDataUrl(payload.data.qrDataUrl);
-    setBackupCodes(payload.data.backupCodes ?? []);
-    setMessage("Сканируйте QR и подтвердите кодом ниже.");
-  }
-
-  async function confirmTwoFactor() {
-    setMessage(null);
-    const response = await fetch("/api/auth/2fa/confirm", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ code: totpCode }),
-    });
-
-    const payload = await response.json();
-
-    if (!response.ok || !payload.ok) {
-      setMessage(payload.message ?? "Не удалось подтвердить 2FA");
-      return;
-    }
-
-    setMessage("2FA включена");
-    setTotpCode("");
-    await refetch();
-  }
-
-  async function disableTwoFactor() {
-    setMessage(null);
-    const response = await fetch("/api/auth/2fa/disable", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ password: disablePassword }),
-    });
-
-    const payload = await response.json();
-
-    if (!response.ok || !payload.ok) {
-      setMessage(payload.message ?? "Не удалось отключить 2FA");
-      return;
-    }
-
-    setDisablePassword("");
-    setMessage("2FA отключена");
-    await refetch();
-  }
-
-  async function addPasskey() {
-    setMessage(null);
-
-    const optionsRes = await fetch("/api/auth/passkeys/register/options", {
-      method: "POST",
-    });
-
-    const optionsPayload = await optionsRes.json();
-
-    if (!optionsRes.ok || !optionsPayload.ok) {
-      setMessage(optionsPayload.message ?? "Не удалось начать регистрацию passkey");
-      return;
-    }
-
-    const registration = await startRegistration(optionsPayload.data);
-
-    const verifyRes = await fetch("/api/auth/passkeys/register/verify", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ credential: registration, name: "My Passkey" }),
-    });
-
-    const verifyPayload = await verifyRes.json();
-
-    if (!verifyRes.ok || !verifyPayload.ok) {
-      setMessage(verifyPayload.message ?? "Не удалось сохранить passkey");
-      return;
-    }
-
-    const listRes = await fetch("/api/auth/passkeys");
-    const listPayload = await listRes.json();
-    setPasskeys(listPayload.data ?? []);
-    setMessage("Passkey добавлен");
-    await refetch();
-  }
-
-  async function deletePasskey(id: string) {
-    const response = await fetch(`/api/auth/passkeys/${id}`, {
-      method: "DELETE",
-    });
-
-    if (!response.ok) {
-      setMessage("Не удалось удалить passkey");
-      return;
-    }
-
-    setPasskeys((prev) => prev.filter((item) => item.id !== id));
-    await refetch();
+  if (!isAuthenticated || !user) {
+    return (
+      <main className="mx-auto flex min-h-screen w-full max-w-xl items-center px-4 py-10">
+        <Card className="w-full border-border/60 bg-card/90">
+          <CardHeader>
+            <CardTitle>Требуется авторизация</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Для управления настройками безопасности необходимо войти в систему.
+            </p>
+            <Button asChild>
+              <Link href="/auth/sign-in">Перейти ко входу</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      </main>
+    );
   }
 
   return (
-    <main className="min-h-screen bg-blue-50 px-4 py-12">
-      <div className="mx-auto max-w-3xl space-y-6">
-        <h1 className="text-3xl font-semibold text-blue-950">Безопасность аккаунта</h1>
-
-        <section className="rounded-xl border border-blue-200 bg-white p-6">
-          <h2 className="text-lg font-semibold text-blue-900">Двухфакторная авторизация (TOTP)</h2>
-          <p className="mt-1 text-sm text-blue-800/80">
-            Статус: {user.security.twoFactorEnabled ? "включена" : "выключена"}
-          </p>
-
-          <div className="mt-4 flex flex-wrap gap-3">
-            <button
-              onClick={setupTwoFactor}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-            >
-              Настроить/обновить 2FA
-            </button>
+    <main className="mx-auto flex min-h-screen w-full max-w-5xl px-4 py-10 sm:px-6">
+      <Card className="w-full border-border/60 bg-card/90 shadow-xl shadow-primary/10 backdrop-blur">
+        <CardHeader className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <CardTitle className="text-3xl">Безопасность аккаунта</CardTitle>
+            <Badge variant={user.security.twoFactorEnabled ? "default" : "secondary"}>
+              <Shield className="size-4" />
+              2FA {user.security.twoFactorEnabled ? "включена" : "выключена"}
+            </Badge>
           </div>
+          <p className="text-sm text-muted-foreground">
+            Управление TOTP и Passkeys. Все операции работают через защищенные `/api/auth/*` endpoint-ы.
+          </p>
+        </CardHeader>
 
-          {qrDataUrl ? (
-            <div className="mt-4 space-y-3">
-              <Image
-                src={qrDataUrl}
-                alt="TOTP QR"
-                width={176}
-                height={176}
-                unoptimized
-                className="h-44 w-44 rounded-md border border-blue-200"
-              />
-              <input
-                value={totpCode}
-                onChange={(event) => setTotpCode(event.target.value)}
-                placeholder="Код из приложения"
-                className="w-full max-w-xs rounded-lg border border-blue-200 px-3 py-2 text-sm"
-              />
-              <button
-                onClick={confirmTwoFactor}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-              >
-                Подтвердить 2FA
-              </button>
-            </div>
+        <CardContent className="space-y-5">
+          {banner ? (
+            <Alert variant={banner.variant}>
+              <AlertDescription>{banner.text}</AlertDescription>
+            </Alert>
           ) : null}
 
-          {backupCodes.length > 0 ? (
-            <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50 p-3">
-              <p className="text-sm font-medium text-blue-900">Backup коды:</p>
-              <p className="mt-1 text-sm text-blue-800">{backupCodes.join(" ")}</p>
-            </div>
-          ) : null}
+          <Tabs defaultValue="totp">
+            <TabsList>
+              <TabsTrigger value="totp">
+                <ShieldCheck className="size-4" />
+                TOTP (2FA)
+              </TabsTrigger>
+              <TabsTrigger value="passkeys">
+                <Fingerprint className="size-4" />
+                Passkeys
+              </TabsTrigger>
+            </TabsList>
 
-          {user.security.twoFactorEnabled ? (
-            <div className="mt-4 space-y-2">
-              <input
-                type="password"
-                value={disablePassword}
-                onChange={(event) => setDisablePassword(event.target.value)}
-                placeholder="Пароль для отключения 2FA"
-                className="w-full max-w-xs rounded-lg border border-blue-200 px-3 py-2 text-sm"
-              />
-              <button
-                onClick={disableTwoFactor}
-                className="rounded-lg border border-blue-300 px-4 py-2 text-sm text-blue-800 hover:bg-blue-100"
-              >
-                Отключить 2FA
-              </button>
-            </div>
-          ) : null}
-        </section>
-
-        <section className="rounded-xl border border-blue-200 bg-white p-6">
-          <h2 className="text-lg font-semibold text-blue-900">Passkeys</h2>
-          <button
-            onClick={addPasskey}
-            className="mt-3 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-          >
-            Добавить passkey
-          </button>
-
-          <ul className="mt-4 space-y-2">
-            {passkeys.map((item) => (
-              <li
-                key={item.id}
-                className="flex items-center justify-between rounded-lg border border-blue-100 px-3 py-2"
-              >
-                <div>
-                  <p className="text-sm font-medium text-blue-950">{item.name ?? "Passkey"}</p>
-                  <p className="text-xs text-blue-700/80">
-                    {item.deviceType ?? "unknown"} • {item.backedUp ? "synced" : "local"}
+            <TabsContent value="totp" className="mt-4">
+              <Card className="border-border/70 bg-secondary/40">
+                <CardHeader className="space-y-2">
+                  <CardTitle className="text-xl">Двухфакторная авторизация</CardTitle>
+                  <p className="text-sm text-muted-foreground">
+                    Настройте приложение-аутентификатор и используйте резервные коды.
                   </p>
-                </div>
-                <button
-                  onClick={() => deletePasskey(item.id)}
-                  className="text-xs text-red-600 hover:text-red-700"
-                >
-                  Удалить
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <Button onClick={setupTwoFactor} disabled={Boolean(busyAction)}>
+                    {isBusy("setup-2fa") ? <LoaderCircle className="size-4 animate-spin" /> : <QrCode className="size-4" />}
+                    Настроить/обновить 2FA
+                  </Button>
 
-        {message ? <p className="text-sm text-blue-900">{message}</p> : null}
-      </div>
+                  {qrDataUrl ? (
+                    <div className="space-y-3 rounded-lg border border-border/60 bg-card/80 p-4">
+                      <Image
+                        src={qrDataUrl}
+                        alt="TOTP QR"
+                        width={176}
+                        height={176}
+                        unoptimized
+                        className="h-44 w-44 rounded-md border border-border/60"
+                      />
+                      <div className="max-w-xs space-y-2">
+                        <Label htmlFor="totp-code">Код из приложения</Label>
+                        <Input
+                          id="totp-code"
+                          value={totpCode}
+                          onChange={(event) => setTotpCode(event.target.value)}
+                          placeholder="000000"
+                        />
+                      </div>
+                      <Button onClick={confirmTwoFactor} disabled={Boolean(busyAction)}>
+                        {isBusy("confirm-2fa") ? <LoaderCircle className="size-4 animate-spin" /> : null}
+                        Подтвердить 2FA
+                      </Button>
+                    </div>
+                  ) : null}
+
+                  {backupCodes.length > 0 ? (
+                    <Card className="border-border/70 bg-muted/50">
+                      <CardHeader>
+                        <CardTitle className="text-base">Backup коды</CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        <p className="text-sm leading-relaxed">{backupCodes.join(" ")}</p>
+                      </CardContent>
+                    </Card>
+                  ) : null}
+
+                  {user.security.twoFactorEnabled ? (
+                    <>
+                      <Separator />
+                      <div className="space-y-3">
+                        <div className="max-w-xs space-y-2">
+                          <Label htmlFor="disable-password">Пароль для отключения 2FA</Label>
+                          <Input
+                            id="disable-password"
+                            type="password"
+                            value={disablePassword}
+                            onChange={(event) => setDisablePassword(event.target.value)}
+                          />
+                        </div>
+                        <Button
+                          variant="outline"
+                          onClick={disableTwoFactor}
+                          disabled={Boolean(busyAction)}
+                        >
+                          {isBusy("disable-2fa") ? <LoaderCircle className="size-4 animate-spin" /> : null}
+                          Отключить 2FA
+                        </Button>
+                      </div>
+                    </>
+                  ) : null}
+                </CardContent>
+              </Card>
+            </TabsContent>
+
+            <TabsContent value="passkeys" className="mt-4 space-y-4">
+              <Card className="border-border/70 bg-secondary/40">
+                <CardHeader>
+                  <CardTitle className="text-xl">Passkeys</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <Button onClick={addPasskey} disabled={Boolean(busyAction)}>
+                    {isBusy("add-passkey") ? <LoaderCircle className="size-4 animate-spin" /> : <KeyRound className="size-4" />}
+                    Добавить passkey
+                  </Button>
+
+                  {isPasskeysLoading ? (
+                    <div className="space-y-2">
+                      <Skeleton className="h-16 w-full" />
+                      <Skeleton className="h-16 w-full" />
+                    </div>
+                  ) : passkeys.length > 0 ? (
+                    <div className="space-y-2">
+                      {passkeys.map((item) => (
+                        <Card key={item.id} className="border-border/60 bg-card/85">
+                          <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-4">
+                            <div className="space-y-1">
+                              <p className="text-sm font-medium">{item.name ?? "Passkey"}</p>
+                              <p className="text-xs text-muted-foreground">
+                                {(item.deviceType ?? "unknown").toLowerCase()} • {item.backedUp ? "synced" : "local"}
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                Создан: {new Date(item.createdAt).toLocaleString("ru-RU")}
+                              </p>
+                            </div>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                void deletePasskey(item.id);
+                              }}
+                              disabled={Boolean(busyAction)}
+                            >
+                              {isBusy(`delete-passkey-${item.id}`) ? (
+                                <LoaderCircle className="size-4 animate-spin" />
+                              ) : (
+                                <Trash2 className="size-4 text-destructive" />
+                              )}
+                              Удалить
+                            </Button>
+                          </CardContent>
+                        </Card>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">У вас пока нет зарегистрированных passkeys.</p>
+                  )}
+                </CardContent>
+              </Card>
+            </TabsContent>
+          </Tabs>
+        </CardContent>
+      </Card>
     </main>
   );
 }

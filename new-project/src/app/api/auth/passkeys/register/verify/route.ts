@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 
 import { db } from "@/db";
 import { authChallenges, passkeyCredentials } from "@/db/schema";
-import { errorResponse, successResponse } from "@/lib/auth/http";
+import { errorResponse, successResponse, unauthorizedResponse } from "@/lib/auth/http";
 import { verifyPasskeyRegistration } from "@/lib/auth/passkeys";
 import { requireAccessClaims } from "@/lib/auth/route-guard";
 
@@ -11,7 +11,7 @@ export async function POST(request: NextRequest) {
   const claims = await requireAccessClaims();
 
   if (!claims) {
-    return errorResponse("UNAUTHORIZED", "Требуется авторизация", 401);
+    return unauthorizedResponse();
   }
 
   const { credential, name } = (await request.json()) as {

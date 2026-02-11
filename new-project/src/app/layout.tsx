@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 
 import { AuthProvider } from "@/components/auth/auth-provider";
+import { Toaster } from "@/components/ui/sonner";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -30,7 +31,13 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider>
+          <div className="relative min-h-screen">
+            <div className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(circle_at_top,_color-mix(in_oklab,var(--primary)_26%,transparent)_0,_transparent_48%),radial-gradient(circle_at_bottom_right,_color-mix(in_oklab,var(--accent)_34%,transparent)_0,_transparent_44%)]" />
+            {children}
+          </div>
+          <Toaster richColors />
+        </AuthProvider>
       </body>
     </html>
   );

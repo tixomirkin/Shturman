@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 
 import { db } from "@/db";
 import { authChallenges, passkeyCredentials } from "@/db/schema";
-import { errorResponse, successResponse } from "@/lib/auth/http";
+import { successResponse, unauthorizedResponse } from "@/lib/auth/http";
 import { generatePasskeyRegistrationOptions } from "@/lib/auth/passkeys";
 import { requireAccessClaims } from "@/lib/auth/route-guard";
 
@@ -10,7 +10,7 @@ export async function POST() {
   const claims = await requireAccessClaims();
 
   if (!claims) {
-    return errorResponse("UNAUTHORIZED", "Требуется авторизация", 401);
+    return unauthorizedResponse();
   }
 
   const credentials = await db

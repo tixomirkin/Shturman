@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { jwtVerify, SignJWT } from "jose";
 
 import { ACCESS_TTL_MINUTES, TWO_FACTOR_TTL_MINUTES } from "@/lib/auth/constants";
@@ -15,7 +13,7 @@ function getRefreshSecret() {
 }
 
 export async function signAccessToken(claims: Omit<AuthSessionClaims, "jti">) {
-  return new SignJWT({ ...claims, jti: randomUUID() })
+  return new SignJWT({ ...claims, jti: crypto.randomUUID() })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime(`${ACCESS_TTL_MINUTES}m`)

@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 
 import { db } from "@/db";
 import { passkeyCredentials } from "@/db/schema";
-import { errorResponse, successResponse } from "@/lib/auth/http";
+import { successResponse, unauthorizedResponse } from "@/lib/auth/http";
 import { requireAccessClaims } from "@/lib/auth/route-guard";
 
 type Params = {
@@ -14,7 +14,7 @@ export async function DELETE(_request: NextRequest, { params }: Params) {
   const claims = await requireAccessClaims();
 
   if (!claims) {
-    return errorResponse("UNAUTHORIZED", "Требуется авторизация", 401);
+    return unauthorizedResponse();
   }
 
   const { id } = await params;

@@ -8,6 +8,10 @@ export function successResponse<T>(data: T, status = 200) {
   return NextResponse.json({ ok: true, data }, { status });
 }
 
+export function unauthorizedResponse(message = "Требуется авторизация") {
+  return errorResponse("UNAUTHORIZED", message, 401);
+}
+
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }

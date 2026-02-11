@@ -1,10 +1,27 @@
 "use client";
 
 import { startAuthentication } from "@simplewebauthn/browser";
+import { KeyRound, LogIn } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, Suspense, useMemo, useState } from "react";
+import { toast } from "sonner";
 
-export default function SignInPage() {
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { authFetch } from "@/lib/auth/client";
+import { parseApiError } from "@/lib/auth/parse-api-error";
+import { useAsyncAction } from "@/lib/auth/use-async-action";
+
+type ApiPayload<T> = {
+  ok: boolean;
+  message?: string;
+  data?: T;
+};
+
+function SignInPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const next = useMemo(() => searchParams.get("next") ?? "/", [searchParams]);
@@ -12,25 +29,19 @@ export default function SignInPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
 
-  async function onPasswordSignIn(event: FormEvent) {
-    event.preventDefault();
+  const { run, isLoading } = useAsyncAction(async (mode: "password" | "passkey") => {
     setError(null);
-    setLoading(true);
 
-    try {
-      const response = await fetch("/api/auth/sign-in", {
+    if (mode === "password") {
+      const response = await authFetch("/api/auth/sign-in", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, password }),
+        retryOn401: false,
       });
 
-      const payload = (await response.json()) as {
-        ok: boolean;
-        message?: string;
-        data?: { requires2fa?: boolean };
-      };
+      const payload = (await response.json()) as ApiPayload<{ requires2fa?: boolean }>;
 
       if (!response.ok || !payload.ok) {
         setError(payload.message ?? "Не удалось войти");
@@ -42,113 +53,138 @@ export default function SignInPage() {
         return;
       }
 
+      toast.success("Вход выполнен");
       router.push(next);
       router.refresh();
-    } catch {
-      setError("Ошибка сети. Повторите попытку.");
-    } finally {
-      setLoading(false);
+      return;
     }
-  }
 
-  async function onPasskeySignIn() {
     if (!email) {
       setError("Сначала укажите email для входа через passkey");
       return;
     }
 
-    setError(null);
-    setLoading(true);
+    const optionsRes = await authFetch("/api/auth/passkeys/login/options", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email }),
+      retryOn401: false,
+    });
 
-    try {
-      const optionsRes = await fetch("/api/auth/passkeys/login/options", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email }),
-      });
-
-      const optionsPayload = await optionsRes.json();
-
-      if (!optionsRes.ok || !optionsPayload.ok) {
-        setError(optionsPayload.message ?? "Не удалось начать вход через passkey");
-        return;
-      }
-
-      const credential = await startAuthentication(optionsPayload.data);
-
-      const verifyRes = await fetch("/api/auth/passkeys/login/verify", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email, credential }),
-      });
-
-      const verifyPayload = await verifyRes.json();
-
-      if (!verifyRes.ok || !verifyPayload.ok) {
-        setError(verifyPayload.message ?? "Ошибка входа через passkey");
-        return;
-      }
-
-      router.push(next);
-      router.refresh();
-    } catch {
-      setError("Passkey вход не завершен");
-    } finally {
-      setLoading(false);
+    if (!optionsRes.ok) {
+      const parsed = await parseApiError(optionsRes, "Не удалось начать вход через passkey");
+      setError(parsed.message);
+      return;
     }
+
+    const optionsPayload = (await optionsRes.json()) as ApiPayload<Record<string, unknown>>;
+
+    if (!optionsPayload.ok || !optionsPayload.data) {
+      setError(optionsPayload.message ?? "Не удалось начать вход через passkey");
+      return;
+    }
+
+    const credential = await startAuthentication({
+      optionsJSON: optionsPayload.data as unknown as Parameters<
+        typeof startAuthentication
+      >[0]["optionsJSON"],
+    });
+
+    const verifyRes = await authFetch("/api/auth/passkeys/login/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, credential }),
+      retryOn401: false,
+    });
+
+    if (!verifyRes.ok) {
+      const parsed = await parseApiError(verifyRes, "Ошибка входа через passkey");
+      setError(parsed.message);
+      return;
+    }
+
+    toast.success("Вход через passkey выполнен");
+    router.push(next);
+    router.refresh();
+  });
+
+  function onPasswordSignIn(event: FormEvent) {
+    event.preventDefault();
+    void run("password");
+  }
+
+  function onPasskeySignIn() {
+    void run("passkey");
   }
 
   return (
-    <main className="min-h-screen bg-blue-50 px-4 py-16">
-      <div className="mx-auto w-full max-w-md rounded-2xl border border-blue-200 bg-white p-8 shadow-sm">
-        <h1 className="text-2xl font-semibold text-blue-950">Вход в Shturman</h1>
-        <p className="mt-2 text-sm text-blue-800/80">
-          Используйте корпоративные учетные данные для входа.
-        </p>
+    <main className="mx-auto flex min-h-screen w-full max-w-md items-center px-4 py-10">
+      <Card className="w-full border-border/60 bg-card/90 shadow-xl shadow-primary/10 backdrop-blur">
+        <CardHeader>
+          <CardTitle className="text-2xl">Вход в Shturman</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Используйте корпоративные учетные данные или passkey.
+          </p>
+        </CardHeader>
 
-        <form className="mt-6 space-y-4" onSubmit={onPasswordSignIn}>
-          <div>
-            <label className="mb-1 block text-sm font-medium text-blue-900">Email</label>
-            <input
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              className="w-full rounded-lg border border-blue-200 px-3 py-2 text-sm outline-none ring-blue-500 transition focus:ring"
-              required
-            />
-          </div>
+        <CardContent>
+          <form className="space-y-4" onSubmit={onPasswordSignIn}>
+            <div className="space-y-2">
+              <Label htmlFor="email">Email</Label>
+              <Input
+                id="email"
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                required
+              />
+            </div>
 
-          <div>
-            <label className="mb-1 block text-sm font-medium text-blue-900">Пароль</label>
-            <input
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              className="w-full rounded-lg border border-blue-200 px-3 py-2 text-sm outline-none ring-blue-500 transition focus:ring"
-              required
-            />
-          </div>
+            <div className="space-y-2">
+              <Label htmlFor="password">Пароль</Label>
+              <Input
+                id="password"
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+              />
+            </div>
 
-          {error ? <p className="text-sm text-red-600">{error}</p> : null}
+            {error ? (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            ) : null}
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:opacity-60"
-          >
-            {loading ? "Входим..." : "Войти"}
-          </button>
+            <div className="space-y-2">
+              <Button type="submit" disabled={isLoading} className="w-full">
+                <LogIn className="size-4" />
+                {isLoading ? "Проверяем..." : "Войти"}
+              </Button>
 
-          <button
-            type="button"
-            onClick={onPasskeySignIn}
-            disabled={loading}
-            className="w-full rounded-lg border border-blue-300 bg-white px-4 py-2 text-sm font-medium text-blue-700 transition hover:bg-blue-100 disabled:opacity-60"
-          >
-            Войти с passkey
-          </button>
-        </form>
-      </div>
+              <Button
+                type="button"
+                onClick={onPasskeySignIn}
+                disabled={isLoading}
+                variant="secondary"
+                className="w-full"
+              >
+                <KeyRound className="size-4" />
+                Войти с passkey
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
     </main>
+  );
+}
+
+export default function SignInPage() {
+  return (
+    <Suspense fallback={<main className="min-h-screen" />}>
+      <SignInPageContent />
+    </Suspense>
   );
 }

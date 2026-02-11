@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 
+import { authFetch } from "@/lib/auth/client";
 import type { AuthUser } from "@/lib/auth/types";
 
 type AuthContextValue = {
@@ -23,16 +24,13 @@ type AuthContextValue = {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 async function fetchCurrentUser(): Promise<AuthUser | null> {
-  const response = await fetch("/api/auth/me", {
-    credentials: "include",
-    cache: "no-store",
-  });
+  const response = await authFetch("/api/auth/me");
 
   if (!response.ok) {
     return null;
   }
 
-  const payload = (await response.json()) as { data: AuthUser };
+  const payload = (await response.json()) as { ok: true; data: AuthUser };
   return payload.data;
 }
 
@@ -55,9 +53,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [refetch]);
 
   const signOut = useCallback(async () => {
-    await fetch("/api/auth/sign-out", {
+    await authFetch("/api/auth/sign-out", {
       method: "POST",
-      credentials: "include",
+      retryOn401: false,
     });
 
     setUser(null);

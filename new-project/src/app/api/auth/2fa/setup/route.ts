@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import { db } from "@/db";
 import { totpSecrets } from "@/db/schema";
 import { encryptText, randomToken, sha256Hex } from "@/lib/auth/crypto";
-import { errorResponse, successResponse } from "@/lib/auth/http";
+import { successResponse, unauthorizedResponse } from "@/lib/auth/http";
 import { requireAccessClaims } from "@/lib/auth/route-guard";
 import { createTotpSetup } from "@/lib/auth/totp";
 
@@ -15,7 +15,7 @@ export async function POST() {
   const claims = await requireAccessClaims();
 
   if (!claims) {
-    return errorResponse("UNAUTHORIZED", "Требуется авторизация", 401);
+    return unauthorizedResponse();
   }
 
   const { secret, otpauthUri } = createTotpSetup(claims.email);

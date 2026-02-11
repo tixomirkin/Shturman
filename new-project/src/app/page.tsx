@@ -2,7 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { ShieldCheck, UserRound } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useCurrentUser } from "@/hooks/use-current-user";
 
 export default function Home() {
@@ -16,44 +22,65 @@ export default function Home() {
   }
 
   if (isLoading) {
-    return <main className="p-8">Загрузка...</main>;
+    return (
+      <main className="mx-auto flex min-h-screen w-full max-w-5xl items-center px-4 py-10 sm:px-6">
+        <Card className="w-full border-border/60 bg-card/85 backdrop-blur">
+          <CardHeader className="space-y-2">
+            <Skeleton className="h-8 w-56" />
+            <Skeleton className="h-4 w-80" />
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <Skeleton className="h-16 w-full" />
+            <Skeleton className="h-10 w-44" />
+          </CardContent>
+        </Card>
+      </main>
+    );
   }
 
   return (
-    <main className="min-h-screen bg-blue-50 px-6 py-16 text-zinc-900">
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-8 rounded-2xl border border-blue-200 bg-white p-8 shadow-sm">
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-3xl font-semibold text-blue-950">Shturman (Штурман)</h1>
-            <p className="mt-2 text-sm text-blue-800/80">
+    <main className="mx-auto flex min-h-screen w-full max-w-5xl items-center px-4 py-10 sm:px-6">
+      <Card className="w-full border-border/60 bg-card/85 shadow-xl shadow-primary/10 backdrop-blur">
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
+          <div className="space-y-2">
+            <Badge variant="secondary" className="rounded-full px-3 py-1 text-xs tracking-wide">
+              Secure Learning Platform
+            </Badge>
+            <CardTitle className="text-3xl leading-tight font-semibold sm:text-4xl">
+              Shturman (Штурман)
+            </CardTitle>
+            <p className="max-w-2xl text-sm text-muted-foreground sm:text-base">
               Защищенный вход с JWT, Passkeys и TOTP для единой LMS-платформы.
             </p>
           </div>
-
-          <button
-            onClick={handleSignOut}
-            className="rounded-lg border border-blue-300 px-4 py-2 text-sm text-blue-800 hover:bg-blue-100"
-          >
+          <Button variant="outline" onClick={handleSignOut}>
             Выйти
-          </button>
-        </header>
+          </Button>
+        </CardHeader>
 
-        <section className="rounded-xl border border-blue-100 bg-blue-50/60 p-5">
-          <p className="text-sm text-blue-900">
-            Пользователь: <span className="font-medium">{user?.fullName}</span> ({user?.email})
-          </p>
-          <p className="mt-1 text-sm text-blue-900">Роли: {user?.roles.join(", ") || "—"}</p>
-        </section>
+        <CardContent className="space-y-6">
+          <Card className="border-border/70 bg-secondary/55">
+            <CardContent className="space-y-2 pt-6">
+              <p className="flex items-center gap-2 text-sm">
+                <UserRound className="size-4 text-primary" />
+                Пользователь: <span className="font-medium">{user?.fullName}</span> ({user?.email})
+              </p>
+              <p className="text-sm text-muted-foreground">Роли: {user?.roles.join(", ") || "—"}</p>
+            </CardContent>
+          </Card>
 
-        <section className="flex flex-wrap gap-3">
-          <Link
-            href="/auth/security"
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-          >
-            Настройки безопасности
-          </Link>
-        </section>
-      </div>
+          <Separator />
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Button asChild>
+              <Link href="/auth/security" className="inline-flex items-center gap-2">
+                <ShieldCheck className="size-4" />
+                Настройки безопасности
+              </Link>
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
     </main>
   );
 }

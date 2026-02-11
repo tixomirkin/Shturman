@@ -4,7 +4,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/db";
 import { totpSecrets, users } from "@/db/schema";
 import { decryptText } from "@/lib/auth/crypto";
-import { errorResponse, successResponse } from "@/lib/auth/http";
+import { errorResponse, successResponse, unauthorizedResponse } from "@/lib/auth/http";
 import { requireAccessClaims } from "@/lib/auth/route-guard";
 import { verifyTotpToken } from "@/lib/auth/totp";
 
@@ -12,7 +12,7 @@ export async function POST(request: NextRequest) {
   const claims = await requireAccessClaims();
 
   if (!claims) {
-    return errorResponse("UNAUTHORIZED", "Требуется авторизация", 401);
+    return unauthorizedResponse();
   }
 
   const { code } = (await request.json()) as { code?: string };
