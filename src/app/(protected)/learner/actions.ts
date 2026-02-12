@@ -1,0 +1,530 @@
+"use server";
+
+import { and, count, eq, sql } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+
+import { db } from "@/db";
+import {
+  courseEnrollments,
+  courses,
+  lectureProgress,
+  lectures,
+  questionValidationRules,
+  questionOptions,
+  testAnswers,
+  testAttempts,
+  testQuestions,
+  tests,
+  users,
+} from "@/db/schema";
+import { verifyPassword, hashPassword } from "@/lib/auth/password";
+import { gradeQuestion } from "@/lib/lms/grading";
+import { requireCourseLearnerAccess, requireLearnerUser, requireUser } from "@/lib/lms/guards";
+import type { ActionResult, LearnerCourseCard, LearnerCourseDetails } from "@/lib/lms/types";
+import {
+  changePasswordSchema,
+  markLectureProgressSchema,
+  saveAnswerSchema,
+  updateProfileSchema,
+  uuidSchema,
+} from "@/lib/lms/validators";
+
+export async function getLearnerCourses(): Promise<LearnerCourseCard[]> {
+  const user = await requireLearnerUser();
+
+  const rows = await db
+    .select({
+      enrollmentId: courseEnrollments.id,
+      courseId: courses.id,
+      courseSlug: courses.slug,
+      courseTitle: courses.title,
+      courseDescription: courses.description,
+      progressPercent: courseEnrollments.progressPercent,
+      enrollmentStatus: courseEnrollments.status,
+    })
+    .from(courseEnrollments)
+    .innerJoin(courses, eq(courses.id, courseEnrollments.courseId))
+    .where(and(eq(courseEnrollments.learnerId, user.id), eq(courseEnrollments.status, "active")))
+    .orderBy(courses.title);
+
+  return rows;
+}
+
+export async function getLearnerCourseDetails(courseId: string): Promise<LearnerCourseDetails | null> {
+  const parsedCourseId = uuidSchema.safeParse(courseId);
+
+  if (!parsedCourseId.success) {
+    return null;
+  }
+
+  const { user, enrollment } = await requireCourseLearnerAccess(parsedCourseId.data);
+
+  const [course] = await db
+    .select({ id: courses.id, title: courses.title, description: courses.description })
+    .from(courses)
+    .where(eq(courses.id, parsedCourseId.data))
+    .limit(1);
+
+  if (!course) {
+    return null;
+  }
+
+  const lectureRows = await db
+    .select({
+      id: lectures.id,
+      title: lectures.title,
+      summary: lectures.summary,
+      markdownContent: lectures.markdownContent,
+      orderIndex: lectures.orderIndex,
+      estimatedMinutes: lectures.estimatedMinutes,
+      isPublished: lectures.isPublished,
+      progressStatus: lectureProgress.status,
+      progressPercent: lectureProgress.progressPercent,
+    })
+    .from(lectures)
+    .leftJoin(
+      lectureProgress,
+      and(
+        eq(lectureProgress.lectureId, lectures.id),
+        eq(lectureProgress.learnerId, user.id),
+        eq(lectureProgress.courseEnrollmentId, enrollment.id)
+      )
+    )
+    .where(and(eq(lectures.courseId, parsedCourseId.data), eq(lectures.isPublished, true)))
+    .orderBy(lectures.orderIndex);
+
+  const testsRows = await db
+    .select({
+      id: tests.id,
+      title: tests.title,
+      description: tests.description,
+      maxAttempts: tests.maxAttempts,
+    })
+    .from(tests)
+    .where(and(eq(tests.courseId, parsedCourseId.data), eq(tests.isPublished, true)))
+    .orderBy(tests.orderIndex);
+
+  const testsWithAttempts = await Promise.all(
+    testsRows.map(async (test) => {
+      const [attemptsCount] = await db
+        .select({ count: count() })
+        .from(testAttempts)
+        .where(and(eq(testAttempts.testId, test.id), eq(testAttempts.learnerId, user.id)));
+
+      const attemptsUsed = Number(attemptsCount?.count ?? 0);
+
+      return {
+        ...test,
+        attemptsUsed,
+        canStartAttempt: attemptsUsed < test.maxAttempts,
+      };
+    })
+  );
+
+  return {
+    enrollmentId: enrollment.id,
+    courseId: course.id,
+    courseTitle: course.title,
+    courseDescription: course.description,
+    lectures: lectureRows.map((lecture) => ({
+      ...lecture,
+      progressStatus: lecture.progressStatus ?? "not_started",
+      progressPercent: lecture.progressPercent ?? 0,
+    })),
+    tests: testsWithAttempts,
+  };
+}
+
+export async function getLearnerLectureDetails(courseId: string, lectureId: string) {
+  const parsedCourseId = uuidSchema.safeParse(courseId);
+  const parsedLectureId = uuidSchema.safeParse(lectureId);
+
+  if (!parsedCourseId.success || !parsedLectureId.success) {
+    return null;
+  }
+
+  const { user, enrollment } = await requireCourseLearnerAccess(parsedCourseId.data);
+
+  const lecture = await db
+    .select({
+      id: lectures.id,
+      courseId: lectures.courseId,
+      title: lectures.title,
+      summary: lectures.summary,
+      markdownContent: lectures.markdownContent,
+      orderIndex: lectures.orderIndex,
+      progressStatus: lectureProgress.status,
+      progressPercent: lectureProgress.progressPercent,
+    })
+    .from(lectures)
+    .leftJoin(
+      lectureProgress,
+      and(
+        eq(lectureProgress.lectureId, lectures.id),
+        eq(lectureProgress.learnerId, user.id),
+        eq(lectureProgress.courseEnrollmentId, enrollment.id)
+      )
+    )
+    .where(and(eq(lectures.id, parsedLectureId.data), eq(lectures.courseId, parsedCourseId.data), eq(lectures.isPublished, true)))
+    .limit(1);
+
+  if (!lecture[0]) {
+    return null;
+  }
+
+  const relatedTests = await db
+    .select({ id: tests.id, title: tests.title })
+    .from(tests)
+    .where(and(eq(tests.courseId, parsedCourseId.data), eq(tests.isPublished, true)))
+    .orderBy(tests.orderIndex);
+
+  return {
+    lecture: {
+      ...lecture[0],
+      progressStatus: lecture[0].progressStatus ?? "not_started",
+      progressPercent: lecture[0].progressPercent ?? 0,
+    },
+    relatedTests,
+  };
+}
+
+export async function markLectureProgress(
+  lectureId: string,
+  status: "not_started" | "in_progress" | "completed",
+  progressPercent: number
+): Promise<ActionResult> {
+  const parsed = markLectureProgressSchema.safeParse({ lectureId, status, progressPercent });
+
+  if (!parsed.success) {
+    return { ok: false, message: "Некорректные данные прогресса" };
+  }
+
+  const user = await requireLearnerUser();
+
+  const lecture = await db.query.lectures.findFirst({
+    where: eq(lectures.id, parsed.data.lectureId),
+  });
+
+  if (!lecture) {
+    return { ok: false, message: "Лекция не найдена" };
+  }
+
+  const enrollment = await db.query.courseEnrollments.findFirst({
+    where: and(eq(courseEnrollments.courseId, lecture.courseId), eq(courseEnrollments.learnerId, user.id)),
+  });
+
+  if (!enrollment) {
+    return { ok: false, message: "Нет доступа к курсу" };
+  }
+
+  const now = new Date();
+
+  await db
+    .insert(lectureProgress)
+    .values({
+      lectureId: lecture.id,
+      learnerId: user.id,
+      courseEnrollmentId: enrollment.id,
+      status: parsed.data.status,
+      progressPercent: parsed.data.progressPercent,
+      startedAt: parsed.data.status !== "not_started" ? now : null,
+      completedAt: parsed.data.status === "completed" ? now : null,
+      lastViewedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [lectureProgress.lectureId, lectureProgress.learnerId],
+      set: {
+        status: parsed.data.status,
+        progressPercent: parsed.data.progressPercent,
+        completedAt: parsed.data.status === "completed" ? now : null,
+        lastViewedAt: now,
+        updatedAt: now,
+      },
+    });
+
+  const progressStats = await db
+    .select({
+      avgProgress: sql<number>`coalesce(avg(${lectureProgress.progressPercent}), 0)::float`,
+    })
+    .from(lectureProgress)
+    .innerJoin(lectures, eq(lectures.id, lectureProgress.lectureId))
+    .where(
+      and(eq(lectureProgress.learnerId, user.id), eq(lectureProgress.courseEnrollmentId, enrollment.id), eq(lectures.courseId, lecture.courseId))
+    );
+
+  const averageProgress = Math.max(0, Math.min(100, Math.round(progressStats[0]?.avgProgress ?? 0)));
+
+  await db
+    .update(courseEnrollments)
+    .set({
+      progressPercent: averageProgress,
+      status: averageProgress === 100 ? "completed" : "active",
+      completedAt: averageProgress === 100 ? now : null,
+    })
+    .where(eq(courseEnrollments.id, enrollment.id));
+
+  revalidatePath(`/learner/courses/${lecture.courseId}`);
+  revalidatePath("/learner/courses");
+
+  return { ok: true, message: "Прогресс обновлен" };
+}
+
+export async function startTestAttempt(testId: string): Promise<{ ok: boolean; message: string; attemptId?: string }> {
+  const parsedTestId = uuidSchema.safeParse(testId);
+
+  if (!parsedTestId.success) {
+    return { ok: false, message: "Некорректный идентификатор теста" };
+  }
+
+  const user = await requireLearnerUser();
+
+  const test = await db.query.tests.findFirst({
+    where: and(eq(tests.id, parsedTestId.data), eq(tests.isPublished, true)),
+  });
+
+  if (!test) {
+    return { ok: false, message: "Тест недоступен" };
+  }
+
+  const enrollment = await db.query.courseEnrollments.findFirst({
+    where: and(eq(courseEnrollments.courseId, test.courseId), eq(courseEnrollments.learnerId, user.id)),
+  });
+
+  if (!enrollment) {
+    return { ok: false, message: "Вы не зачислены на курс" };
+  }
+
+  const [attemptsCount] = await db
+    .select({ count: count() })
+    .from(testAttempts)
+    .where(and(eq(testAttempts.testId, test.id), eq(testAttempts.learnerId, user.id)));
+
+  const attemptsUsed = Number(attemptsCount?.count ?? 0);
+
+  if (attemptsUsed >= test.maxAttempts) {
+    return { ok: false, message: "Достигнут лимит попыток" };
+  }
+
+  const [createdAttempt] = await db
+    .insert(testAttempts)
+    .values({
+      testId: test.id,
+      learnerId: user.id,
+      courseEnrollmentId: enrollment.id,
+      attemptNumber: attemptsUsed + 1,
+      status: "in_progress",
+    })
+    .returning({ id: testAttempts.id });
+
+  revalidatePath(`/learner/tests/${test.id}`);
+
+  return { ok: true, message: "Попытка создана", attemptId: createdAttempt.id };
+}
+
+export async function saveTestAnswer(input: {
+  attemptId: string;
+  questionId: string;
+  answerText?: string;
+  selectedOptionIds?: string[];
+  orderedOptionIds?: string[];
+}): Promise<ActionResult> {
+  const parsed = saveAnswerSchema.safeParse(input);
+
+  if (!parsed.success) {
+    return { ok: false, message: "Некорректный ответ" };
+  }
+
+  const user = await requireLearnerUser();
+
+  const attempt = await db.query.testAttempts.findFirst({
+    where: and(
+      eq(testAttempts.id, parsed.data.attemptId),
+      eq(testAttempts.learnerId, user.id),
+      eq(testAttempts.status, "in_progress")
+    ),
+  });
+
+  if (!attempt) {
+    return { ok: false, message: "Попытка не найдена или уже завершена" };
+  }
+
+  const question = await db.query.testQuestions.findFirst({
+    where: and(eq(testQuestions.id, parsed.data.questionId), eq(testQuestions.testId, attempt.testId)),
+  });
+
+  if (!question) {
+    return { ok: false, message: "Вопрос не найден" };
+  }
+
+  const options = await db
+    .select()
+    .from(questionOptions)
+    .where(eq(questionOptions.questionId, question.id));
+
+  const validationRule = await db.query.questionValidationRules.findFirst({
+    where: eq(questionValidationRules.questionId, question.id),
+  });
+
+  const grading = gradeQuestion({
+    question,
+    options,
+    validationRule,
+    answerText: parsed.data.answerText,
+    selectedOptionIds: parsed.data.selectedOptionIds,
+    orderedOptionIds: parsed.data.orderedOptionIds,
+  });
+
+  const now = new Date();
+
+  await db
+    .insert(testAnswers)
+    .values({
+      attemptId: attempt.id,
+      questionId: question.id,
+      answerText: parsed.data.answerText ?? null,
+      selectedOptionIds: parsed.data.selectedOptionIds ?? [],
+      orderedOptionIds: parsed.data.orderedOptionIds ?? [],
+      autoScore: grading.autoScore.toFixed(2),
+      finalScore: grading.autoScore.toFixed(2),
+      gradingStatus: grading.gradingStatus,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [testAnswers.attemptId, testAnswers.questionId],
+      set: {
+        answerText: parsed.data.answerText ?? null,
+        selectedOptionIds: parsed.data.selectedOptionIds ?? [],
+        orderedOptionIds: parsed.data.orderedOptionIds ?? [],
+        autoScore: grading.autoScore.toFixed(2),
+        finalScore: grading.autoScore.toFixed(2),
+        gradingStatus: grading.gradingStatus,
+        updatedAt: now,
+      },
+    });
+
+  return { ok: true, message: "Ответ сохранен" };
+}
+
+export async function submitTestAttempt(attemptId: string): Promise<ActionResult> {
+  const parsedAttemptId = uuidSchema.safeParse(attemptId);
+
+  if (!parsedAttemptId.success) {
+    return { ok: false, message: "Некорректная попытка" };
+  }
+
+  const user = await requireLearnerUser();
+
+  const attempt = await db.query.testAttempts.findFirst({
+    where: and(
+      eq(testAttempts.id, parsedAttemptId.data),
+      eq(testAttempts.learnerId, user.id),
+      eq(testAttempts.status, "in_progress")
+    ),
+  });
+
+  if (!attempt) {
+    return { ok: false, message: "Попытка недоступна" };
+  }
+
+  const answers = await db
+    .select({ finalScore: testAnswers.finalScore, gradingStatus: testAnswers.gradingStatus })
+    .from(testAnswers)
+    .where(eq(testAnswers.attemptId, attempt.id));
+
+  const autoScore = answers.reduce((acc, item) => acc + Number(item.finalScore ?? 0), 0);
+  const hasPending = answers.some((item) => item.gradingStatus === "pending");
+  const now = new Date();
+
+  await db
+    .update(testAttempts)
+    .set({
+      status: hasPending ? "submitted" : "graded",
+      submittedAt: now,
+      gradedAt: hasPending ? null : now,
+      autoScore: autoScore.toFixed(2),
+      finalScore: autoScore.toFixed(2),
+      manualScore: "0.00",
+      updatedAt: now,
+    })
+    .where(eq(testAttempts.id, attempt.id));
+
+  revalidatePath(`/learner/tests/${attempt.testId}`);
+  revalidatePath("/staff/monitoring");
+
+  return {
+    ok: true,
+    message: hasPending
+      ? "Попытка отправлена. Открытые ответы ждут проверки преподавателя."
+      : "Попытка завершена и оценена автоматически.",
+  };
+}
+
+export async function updateMyProfile(input: { fullName: string; email: string }): Promise<ActionResult> {
+  const parsed = updateProfileSchema.safeParse(input);
+
+  if (!parsed.success) {
+    return { ok: false, message: "Некорректные данные профиля" };
+  }
+
+  const user = await requireUser();
+
+  const existingUser = await db.query.users.findFirst({
+    where: and(sql`lower(${users.email}) = lower(${parsed.data.email})`, sql`${users.id} <> ${user.id}`),
+  });
+
+  if (existingUser) {
+    return { ok: false, message: "Email уже используется" };
+  }
+
+  await db
+    .update(users)
+    .set({
+      fullName: parsed.data.fullName,
+      email: parsed.data.email,
+      updatedAt: new Date(),
+    })
+    .where(eq(users.id, user.id));
+
+  revalidatePath("/profile");
+  revalidatePath("/learner/profile");
+  revalidatePath("/staff/profile");
+
+  return { ok: true, message: "Профиль обновлен" };
+}
+
+export async function changeMyPassword(input: {
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+}): Promise<ActionResult> {
+  const parsed = changePasswordSchema.safeParse(input);
+
+  if (!parsed.success) {
+    return { ok: false, message: parsed.error.issues[0]?.message ?? "Некорректные данные" };
+  }
+
+  const user = await requireUser();
+
+  const userRecord = await db.query.users.findFirst({
+    where: eq(users.id, user.id),
+  });
+
+  if (!userRecord?.passwordHash) {
+    return { ok: false, message: "Смена пароля недоступна для этого аккаунта" };
+  }
+
+  const isValidCurrentPassword = await verifyPassword(parsed.data.currentPassword, userRecord.passwordHash);
+
+  if (!isValidCurrentPassword) {
+    return { ok: false, message: "Текущий пароль неверный" };
+  }
+
+  const newHash = await hashPassword(parsed.data.newPassword);
+
+  await db
+    .update(users)
+    .set({ passwordHash: newHash, updatedAt: new Date() })
+    .where(eq(users.id, user.id));
+
+  return { ok: true, message: "Пароль обновлен" };
+}

@@ -1,0 +1,74 @@
+export type UserRole = "learner" | "teacher" | "admin";
+
+export type LearnerCourseCard = {
+  enrollmentId: string;
+  courseId: string;
+  courseSlug: string;
+  courseTitle: string;
+  courseDescription: string | null;
+  progressPercent: number;
+  enrollmentStatus: "active" | "completed" | "removed";
+};
+
+export type LearnerLecture = {
+  id: string;
+  title: string;
+  summary: string | null;
+  markdownContent: string;
+  orderIndex: number;
+  estimatedMinutes: number | null;
+  isPublished: boolean;
+  progressStatus: "not_started" | "in_progress" | "completed";
+  progressPercent: number;
+};
+
+export type LearnerTestSummary = {
+  id: string;
+  title: string;
+  description: string | null;
+  maxAttempts: number;
+  attemptsUsed: number;
+  canStartAttempt: boolean;
+};
+
+export type LearnerCourseDetails = {
+  enrollmentId: string;
+  courseId: string;
+  courseTitle: string;
+  courseDescription: string | null;
+  lectures: LearnerLecture[];
+  tests: LearnerTestSummary[];
+};
+
+export type StaffCourseCard = {
+  id: string;
+  slug: string;
+  title: string;
+  description: string | null;
+  status: "draft" | "published" | "archived";
+  learnersCount: number;
+  teachersCount: number;
+};
+
+export type MonitoringCourseSummary = {
+  courseId: string;
+  courseTitle: string;
+  learnersCount: number;
+  completedEnrollments: number;
+  avgProgressPercent: number;
+  avgFinalScore: number;
+};
+
+export type ActionResult = {
+  ok: boolean;
+  message: string;
+};
+
+export type CourseContentBlock = {
+  id: string;
+  type: "lecture" | "test";
+  orderIndex: number;
+  title: string;
+  isPublished: boolean;
+  updatedAt: Date;
+};
