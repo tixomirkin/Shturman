@@ -1,8 +1,8 @@
 import Link from "next/link";
 
+import { getLearnerCourses } from "@/app/(protected)/learner/actions";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { getLearnerCourses } from "@/app/(protected)/learner/actions";
 
 export default async function LearnerCoursesPage() {
   const courses = await getLearnerCourses();
@@ -23,22 +23,19 @@ export default async function LearnerCoursesPage() {
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           {courses.map((course) => (
-            <Card key={course.enrollmentId} className="border-border/70">
-              <CardHeader>
-                <div className="flex items-start justify-between gap-3">
-                  <CardTitle className="text-lg">{course.courseTitle}</CardTitle>
-                  <Badge variant={course.progressPercent >= 100 ? "default" : "secondary"}>
-                    {course.progressPercent}%
-                  </Badge>
-                </div>
-                <p className="text-sm text-muted-foreground">{course.courseDescription ?? "Без описания"}</p>
-              </CardHeader>
-              <CardContent>
-                <Link className="text-sm text-primary underline-offset-4 hover:underline" href={`/learner/courses/${course.courseId}`}>
-                  Открыть курс
-                </Link>
-              </CardContent>
-            </Card>
+            <Link key={course.enrollmentId} href={`/learner/courses/${course.courseId}`} className="block">
+              <Card className="h-full border-border/70 transition-colors hover:border-primary/40">
+                <CardHeader>
+                  <div className="flex items-start justify-between gap-3">
+                    <CardTitle className="text-lg">{course.courseTitle}</CardTitle>
+                    <Badge variant={course.progressPercent >= 100 ? "default" : "secondary"}>
+                      {course.progressPercent}%
+                    </Badge>
+                  </div>
+                  <p className="text-sm text-muted-foreground">{course.courseDescription ?? "Без описания"}</p>
+                </CardHeader>
+              </Card>
+            </Link>
           ))}
         </div>
       )}

@@ -34,11 +34,8 @@ export default async function StaffCourseLecturesPage({
                 title: String(formData.get("title") ?? ""),
                 summary: String(formData.get("summary") ?? ""),
                 markdownContent: String(formData.get("markdownContent") ?? ""),
-                orderIndex: Number(formData.get("orderIndex") ?? 1),
                 estimatedMinutes: Number(formData.get("estimatedMinutes") ?? 0),
-                isPublished: formData.get("isPublished") === "on",
-                attachmentName: String(formData.get("attachmentName") ?? ""),
-                attachmentUrl: String(formData.get("attachmentUrl") ?? ""),
+                publicationStatus: formData.get("isPublished") === "on" ? "published" : "draft",
               });
             }}
           >
@@ -94,7 +91,7 @@ export default async function StaffCourseLecturesPage({
               <CardTitle className="text-base">#{lecture.orderIndex} {lecture.title}</CardTitle>
             </CardHeader>
             <CardContent className="text-sm text-muted-foreground">
-              {lecture.summary ?? "Без описания"} | {lecture.isPublished ? "published" : "draft"}
+              {lecture.summary ?? "Без описания"} | {lecture.publicationStatus}
             </CardContent>
           </Card>
         ))}

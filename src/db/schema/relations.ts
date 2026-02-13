@@ -1,6 +1,7 @@
 import { relations } from "drizzle-orm";
 
 import { aiAnswerReviews, testAnswers, testAttempts } from "@/db/schema/attempts";
+import { courseContentOrder } from "@/db/schema/content-order";
 import {
   courseEnrollments,
   courseTeachers,
@@ -44,6 +45,22 @@ export const coursesRelations = relations(courses, ({ one, many }) => ({
   enrollments: many(courseEnrollments),
   lectures: many(lectures),
   tests: many(tests),
+  contentOrderItems: many(courseContentOrder),
+}));
+
+export const courseContentOrderRelations = relations(courseContentOrder, ({ one }) => ({
+  course: one(courses, {
+    fields: [courseContentOrder.courseId],
+    references: [courses.id],
+  }),
+  lecture: one(lectures, {
+    fields: [courseContentOrder.lectureId],
+    references: [lectures.id],
+  }),
+  test: one(tests, {
+    fields: [courseContentOrder.testId],
+    references: [tests.id],
+  }),
 }));
 
 export const courseTeachersRelations = relations(courseTeachers, ({ one }) => ({
@@ -81,6 +98,7 @@ export const lecturesRelations = relations(lectures, ({ one, many }) => ({
   files: many(lectureFiles),
   progress: many(lectureProgress),
   tests: many(tests),
+  contentOrderItem: many(courseContentOrder),
 }));
 
 export const lectureFilesRelations = relations(lectureFiles, ({ one }) => ({
@@ -115,6 +133,7 @@ export const testsRelations = relations(tests, ({ one, many }) => ({
   }),
   questions: many(testQuestions),
   attempts: many(testAttempts),
+  contentOrderItem: many(courseContentOrder),
 }));
 
 export const testQuestionsRelations = relations(testQuestions, ({ one, many }) => ({

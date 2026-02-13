@@ -43,10 +43,9 @@ export const upsertLectureSchema = z.object({
   lectureId: uuidSchema.optional(),
   title: z.string().trim().min(3).max(255),
   summary: z.string().trim().max(2000).optional(),
-  markdownContent: z.string().trim().min(1),
-  orderIndex: z.coerce.number().int().min(1),
+  markdownContent: z.string().trim().max(100000).optional(),
   estimatedMinutes: z.coerce.number().int().min(1).max(1440).optional(),
-  isPublished: z.coerce.boolean().default(false),
+  publicationStatus: z.enum(["draft", "published", "archived"]).default("draft"),
 });
 
 export const upsertTestSchema = z.object({
@@ -56,7 +55,7 @@ export const upsertTestSchema = z.object({
   title: z.string().trim().min(3).max(255),
   description: z.string().trim().max(4000).optional(),
   instructionsMarkdown: z.string().trim().max(8000).optional(),
-  orderIndex: z.coerce.number().int().min(1),
+  orderIndex: z.coerce.number().int().min(1).optional(),
   maxAttempts: z.coerce.number().int().min(1).max(20),
   gradingMode: z.enum(["automatic", "semi_automatic", "manual"]),
   openQuestionCheckMode: z.enum(["ai", "teacher"]),

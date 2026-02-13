@@ -1,6 +1,5 @@
 import {
   bigint,
-  boolean,
   index,
   integer,
   pgTable,
@@ -12,7 +11,10 @@ import {
 } from "drizzle-orm/pg-core";
 
 import { courseEnrollments, courses } from "@/db/schema/courses";
-import { lectureProgressStatusEnum } from "@/db/schema/enums";
+import {
+  contentPublicationStatusEnum,
+  lectureProgressStatusEnum,
+} from "@/db/schema/enums";
 import { users } from "@/db/schema/users";
 
 export const lectures = pgTable(
@@ -27,7 +29,9 @@ export const lectures = pgTable(
     markdownContent: text("markdown_content").notNull(),
     orderIndex: integer("order_index").notNull(),
     estimatedMinutes: integer("estimated_minutes"),
-    isPublished: boolean("is_published").notNull().default(false),
+    publicationStatus: contentPublicationStatusEnum("publication_status")
+      .notNull()
+      .default("draft"),
     createdBy: uuid("created_by")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
@@ -44,7 +48,7 @@ export const lectures = pgTable(
   (table) => [
     uniqueIndex("lectures_course_order_uidx").on(table.courseId, table.orderIndex),
     index("lectures_course_idx").on(table.courseId),
-    index("lectures_published_idx").on(table.isPublished),
+    index("lectures_publication_status_idx").on(table.publicationStatus),
   ]
 );
 

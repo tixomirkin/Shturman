@@ -1,7 +1,6 @@
 import { notFound } from "next/navigation";
 
 import {
-  getAssignableUsersForAdmin,
   getCourseByIdForStaff,
   getCourseContentTimeline,
 } from "@/app/(protected)/staff/actions";
@@ -22,10 +21,7 @@ export default async function StaffCourseDetailsPage({
     notFound();
   }
 
-  const [assignable, contentBlocks] = await Promise.all([
-    isAdmin(user) ? getAssignableUsersForAdmin() : Promise.resolve(null),
-    getCourseContentTimeline(courseId),
-  ]);
+  const contentBlocks = await getCourseContentTimeline(courseId);
 
   return (
     <CourseContentManager
@@ -38,7 +34,7 @@ export default async function StaffCourseDetailsPage({
       contentBlocks={contentBlocks}
       teachers={data.teachers}
       learners={data.learners}
-      assignable={assignable}
+      canManageAssignments={isAdmin(user)}
     />
   );
 }

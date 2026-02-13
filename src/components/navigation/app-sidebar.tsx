@@ -25,6 +25,7 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import { useCurrentUser } from "@/hooks/use-current-user";
+import type { AuthUser } from "@/lib/auth/types";
 import { roleLabel } from "@/lib/lms/labels";
 
 type NavItem = {
@@ -61,8 +62,9 @@ function NavSection({ title, items }: { title: string; items: NavItem[] }) {
   );
 }
 
-export function AppSidebar() {
+export function AppSidebar({ initialUser }: { initialUser: AuthUser }) {
   const { user } = useCurrentUser();
+  const resolvedUser = user ?? initialUser;
 
   const learnerNav: NavItem[] = [
     { href: "/learner/courses", label: "Мои курсы", icon: BookOpen },
@@ -76,7 +78,7 @@ export function AppSidebar() {
     { href: "/profile", label: "Профиль", icon: UserCog },
   ];
 
-  if (user?.roles.includes("admin")) {
+  if (resolvedUser.roles.includes("admin")) {
     staffNav.push({ href: "/staff/users", label: "Пользователи", icon: Users });
   }
 
@@ -91,10 +93,10 @@ export function AppSidebar() {
             <p className="text-sm font-semibold group-data-[collapsible=icon]:hidden">Shturman LMS</p>
           </div>
           <p className="text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
-            {user?.fullName ?? "Загрузка..."}
+            {resolvedUser.fullName}
           </p>
           <div className="flex flex-wrap gap-1 group-data-[collapsible=icon]:hidden">
-            {(user?.roles ?? []).map((role) => (
+            {resolvedUser.roles.map((role) => (
               <Badge key={role} variant="secondary" className="text-[10px]">
                 {roleLabel(role)}
               </Badge>
@@ -104,8 +106,8 @@ export function AppSidebar() {
       </SidebarHeader>
 
       <SidebarContent>
-        {user?.roles.includes("learner") ? <NavSection title="Слушатель" items={learnerNav} /> : null}
-        {user?.roles.some((role) => role === "teacher" || role === "admin") ? (
+        {resolvedUser.roles.includes("learner") ? <NavSection title="Слушатель" items={learnerNav} /> : null}
+        {resolvedUser.roles.some((role) => role === "teacher" || role === "admin") ? (
           <NavSection title="Сотрудники" items={staffNav} />
         ) : null}
       </SidebarContent>

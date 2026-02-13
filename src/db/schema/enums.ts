@@ -12,6 +12,17 @@ export const courseStatusEnum = pgEnum("course_status", [
   "archived",
 ]);
 
+export const contentPublicationStatusEnum = pgEnum("content_publication_status", [
+  "draft",
+  "published",
+  "archived",
+]);
+
+export const courseContentItemTypeEnum = pgEnum("course_content_item_type", [
+  "lecture",
+  "test",
+]);
+
 export const enrollmentStatusEnum = pgEnum("enrollment_status", [
   "active",
   "completed",

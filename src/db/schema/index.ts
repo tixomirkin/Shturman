@@ -1,6 +1,7 @@
 export * from "@/db/schema/enums";
 export * from "@/db/schema/users";
 export * from "@/db/schema/courses";
+export * from "@/db/schema/content-order";
 export * from "@/db/schema/lectures";
 export * from "@/db/schema/tests";
 export * from "@/db/schema/attempts";

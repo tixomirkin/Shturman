@@ -37,27 +37,28 @@ export default async function LectureEditPage({
               title: lecture.title,
               summary: lecture.summary ?? "",
               markdownContent: lecture.markdownContent,
-              orderIndex: lecture.orderIndex,
               estimatedMinutes: lecture.estimatedMinutes ?? 1,
-              isPublished: lecture.isPublished,
-              attachmentName: "",
-              attachmentUrl: "",
+              publicationStatus: lecture.publicationStatus,
             }}
             action={async (formData) => {
               "use server";
 
-              await upsertLecture({
+              const result = await upsertLecture({
                 courseId,
                 lectureId,
                 title: String(formData.get("title") ?? ""),
                 summary: String(formData.get("summary") ?? ""),
                 markdownContent: String(formData.get("markdownContent") ?? ""),
-                orderIndex: Number(formData.get("orderIndex") ?? 1),
                 estimatedMinutes: Number(formData.get("estimatedMinutes") ?? 0),
-                isPublished: formData.get("isPublished") === "on",
-                attachmentName: String(formData.get("attachmentName") ?? ""),
-                attachmentUrl: String(formData.get("attachmentUrl") ?? ""),
+                publicationStatus: String(formData.get("publicationStatus") ?? "draft") as
+                  | "draft"
+                  | "published"
+                  | "archived",
               });
+
+              if (!result.ok) {
+                throw new Error(result.message);
+              }
             }}
           />
         </CardContent>

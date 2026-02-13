@@ -18,7 +18,6 @@ type TestDefaults = {
   title: string;
   description: string;
   instructionsMarkdown: string;
-  orderIndex: number;
   maxAttempts: number;
   gradingMode: "automatic" | "semi_automatic" | "manual";
   openQuestionCheckMode: "ai" | "teacher";
@@ -40,10 +39,6 @@ export function TestEditorForm({
         <div className="space-y-2 md:col-span-2">
           <Label htmlFor="title">Название</Label>
           <Input id="title" name="title" defaultValue={defaults.title} required />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="orderIndex">Порядок</Label>
-          <Input id="orderIndex" name="orderIndex" type="number" min={1} defaultValue={defaults.orderIndex} />
         </div>
         <div className="space-y-2">
           <Label htmlFor="maxAttempts">Макс. попыток</Label>

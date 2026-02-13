@@ -37,7 +37,6 @@ export default async function TestEditPage({
               title: test.title,
               description: test.description ?? "",
               instructionsMarkdown: test.instructionsMarkdown ?? "",
-              orderIndex: test.orderIndex,
               maxAttempts: test.maxAttempts,
               gradingMode: test.gradingMode,
               openQuestionCheckMode: test.openQuestionCheckMode,
@@ -52,7 +51,6 @@ export default async function TestEditPage({
                 title: String(formData.get("title") ?? ""),
                 description: String(formData.get("description") ?? ""),
                 instructionsMarkdown: String(formData.get("instructionsMarkdown") ?? ""),
-                orderIndex: Number(formData.get("orderIndex") ?? 1),
                 maxAttempts: Number(formData.get("maxAttempts") ?? 1),
                 gradingMode: String(formData.get("gradingMode") ?? "automatic") as
                   | "automatic"

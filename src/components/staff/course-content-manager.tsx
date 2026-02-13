@@ -1,15 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowDown, ArrowUp, Plus } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 
 import {
   assignTeacher,
   enrollLearner,
   moveCourseContentBlock,
+  searchAssignableUsersForAdmin,
   updateCourse,
   upsertLecture,
   upsertTest,
@@ -17,6 +18,7 @@ import {
 import { MarkdownEditor } from "@/components/forms/markdown-editor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -34,7 +36,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { courseStatusLabel } from "@/lib/lms/labels";
 import type { CourseContentBlock } from "@/lib/lms/types";
 
@@ -45,25 +46,86 @@ type CourseData = {
   status: "draft" | "published" | "archived";
 };
 
-type UserBrief = {
+type AssignableUser = {
   id: string;
   fullName: string;
   email: string;
-  role: string | null;
 };
+
+function AssignableUserSearch({
+  title,
+  placeholder,
+  selectedUserId,
+  onSelect,
+  query,
+  setQuery,
+  options,
+  isSearching,
+}: {
+  title: string;
+  placeholder: string;
+  selectedUserId: string;
+  onSelect: (id: string) => void;
+  query: string;
+  setQuery: (value: string) => void;
+  options: AssignableUser[];
+  isSearching: boolean;
+}) {
+  return (
+    <div className="space-y-2">
+      <Label>{title}</Label>
+      <div className="relative">
+        <Search className="text-muted-foreground pointer-events-none absolute left-2 top-2.5 size-4" />
+        <Input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          className="pl-8"
+          placeholder={placeholder}
+        />
+      </div>
+      <div className="max-h-56 space-y-2 overflow-y-auto rounded-md border p-2">
+        {isSearching ? (
+          <p className="text-xs text-muted-foreground">Поиск...</p>
+        ) : options.length === 0 ? (
+          <p className="text-xs text-muted-foreground">Подходящие пользователи не найдены.</p>
+        ) : (
+          options.map((user) => {
+            const selected = user.id === selectedUserId;
+
+            return (
+              <button
+                key={user.id}
+                type="button"
+                className={`w-full rounded-md border px-2 py-1 text-left text-sm transition-colors ${
+                  selected
+                    ? "border-primary bg-primary/10 text-primary"
+                    : "hover:bg-muted/60"
+                }`}
+                onClick={() => onSelect(user.id)}
+              >
+                <p className="font-medium">{user.fullName}</p>
+                <p className="text-xs text-muted-foreground">{user.email}</p>
+              </button>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function CourseContentManager({
   course,
   contentBlocks,
   teachers,
   learners,
-  assignable,
+  canManageAssignments,
 }: {
   course: CourseData;
   contentBlocks: CourseContentBlock[];
   teachers: { id: string; fullName: string; email: string }[];
   learners: { id: string; fullName: string; email: string; status: string }[];
-  assignable: { teachers: UserBrief[]; learners: UserBrief[] } | null;
+  canManageAssignments: boolean;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -74,8 +136,16 @@ export function CourseContentManager({
   const [addLectureOpen, setAddLectureOpen] = useState(false);
   const [addTestOpen, setAddTestOpen] = useState(false);
 
-  const [lectureMarkdown, setLectureMarkdown] = useState("");
   const [testMarkdown, setTestMarkdown] = useState("");
+
+  const [teacherQuery, setTeacherQuery] = useState("");
+  const [learnerQuery, setLearnerQuery] = useState("");
+  const [teacherOptions, setTeacherOptions] = useState<AssignableUser[]>([]);
+  const [learnerOptions, setLearnerOptions] = useState<AssignableUser[]>([]);
+  const [selectedTeacherId, setSelectedTeacherId] = useState("");
+  const [selectedLearnerId, setSelectedLearnerId] = useState("");
+  const [isTeacherSearchPending, setIsTeacherSearchPending] = useState(false);
+  const [isLearnerSearchPending, setIsLearnerSearchPending] = useState(false);
 
   function onSuccess(message: string, close?: () => void) {
     toast.success(message);
@@ -86,6 +156,72 @@ export function CourseContentManager({
   function onError(message: string) {
     toast.error(message);
   }
+
+  useEffect(() => {
+    if (!teachersOpen || !canManageAssignments) {
+      return;
+    }
+
+    let isDisposed = false;
+    const timeoutId = setTimeout(async () => {
+      setIsTeacherSearchPending(true);
+
+      try {
+        const result = await searchAssignableUsersForAdmin({
+          courseId: course.id,
+          roleScope: "teacher",
+          query: teacherQuery,
+          limit: 20,
+        });
+
+        if (!isDisposed) {
+          setTeacherOptions(result);
+        }
+      } finally {
+        if (!isDisposed) {
+          setIsTeacherSearchPending(false);
+        }
+      }
+    }, 250);
+
+    return () => {
+      isDisposed = true;
+      clearTimeout(timeoutId);
+    };
+  }, [canManageAssignments, course.id, teacherQuery, teachersOpen]);
+
+  useEffect(() => {
+    if (!learnersOpen || !canManageAssignments) {
+      return;
+    }
+
+    let isDisposed = false;
+    const timeoutId = setTimeout(async () => {
+      setIsLearnerSearchPending(true);
+
+      try {
+        const result = await searchAssignableUsersForAdmin({
+          courseId: course.id,
+          roleScope: "learner",
+          query: learnerQuery,
+          limit: 20,
+        });
+
+        if (!isDisposed) {
+          setLearnerOptions(result);
+        }
+      } finally {
+        if (!isDisposed) {
+          setIsLearnerSearchPending(false);
+        }
+      }
+    }, 250);
+
+    return () => {
+      isDisposed = true;
+      clearTimeout(timeoutId);
+    };
+  }, [canManageAssignments, course.id, learnerQuery, learnersOpen]);
 
   return (
     <div className="space-y-6">
@@ -155,8 +291,19 @@ export function CourseContentManager({
             </DialogContent>
           </Dialog>
 
-          {assignable ? (
-            <Dialog open={teachersOpen} onOpenChange={setTeachersOpen}>
+          {canManageAssignments ? (
+            <Dialog
+              open={teachersOpen}
+              onOpenChange={(open) => {
+                setTeachersOpen(open);
+
+                if (!open) {
+                  setSelectedTeacherId("");
+                  setTeacherQuery("");
+                  setTeacherOptions([]);
+                }
+              }}
+            >
               <DialogTrigger asChild>
                 <Button variant="outline">Преподаватели</Button>
               </DialogTrigger>
@@ -186,19 +333,18 @@ export function CourseContentManager({
                       });
                     }}
                   >
-                    <Select name="teacherId">
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder="Выберите преподавателя" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {assignable.teachers.map((teacher) => (
-                          <SelectItem key={`${teacher.id}-${teacher.role ?? "none"}`} value={teacher.id}>
-                            {teacher.fullName} ({teacher.email})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Button type="submit" className="w-full" disabled={isPending}>
+                    <input type="hidden" name="teacherId" value={selectedTeacherId} />
+                    <AssignableUserSearch
+                      title="Поиск преподавателя"
+                      placeholder="Введите ФИО или email"
+                      selectedUserId={selectedTeacherId}
+                      onSelect={setSelectedTeacherId}
+                      query={teacherQuery}
+                      setQuery={setTeacherQuery}
+                      options={teacherOptions}
+                      isSearching={isTeacherSearchPending}
+                    />
+                    <Button type="submit" className="w-full" disabled={isPending || !selectedTeacherId}>
                       Назначить
                     </Button>
                   </form>
@@ -207,8 +353,19 @@ export function CourseContentManager({
             </Dialog>
           ) : null}
 
-          {assignable ? (
-            <Dialog open={learnersOpen} onOpenChange={setLearnersOpen}>
+          {canManageAssignments ? (
+            <Dialog
+              open={learnersOpen}
+              onOpenChange={(open) => {
+                setLearnersOpen(open);
+
+                if (!open) {
+                  setSelectedLearnerId("");
+                  setLearnerQuery("");
+                  setLearnerOptions([]);
+                }
+              }}
+            >
               <DialogTrigger asChild>
                 <Button variant="outline">Слушатели</Button>
               </DialogTrigger>
@@ -239,19 +396,18 @@ export function CourseContentManager({
                       });
                     }}
                   >
-                    <Select name="learnerId">
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder="Выберите слушателя" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {assignable.learners.map((learner) => (
-                          <SelectItem key={`${learner.id}-${learner.role ?? "none"}`} value={learner.id}>
-                            {learner.fullName} ({learner.email})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Button type="submit" className="w-full" disabled={isPending}>
+                    <input type="hidden" name="learnerId" value={selectedLearnerId} />
+                    <AssignableUserSearch
+                      title="Поиск слушателя"
+                      placeholder="Введите ФИО или email"
+                      selectedUserId={selectedLearnerId}
+                      onSelect={setSelectedLearnerId}
+                      query={learnerQuery}
+                      setQuery={setLearnerQuery}
+                      options={learnerOptions}
+                      isSearching={isLearnerSearchPending}
+                    />
+                    <Button type="submit" className="w-full" disabled={isPending || !selectedLearnerId}>
                       Зачислить
                     </Button>
                   </form>
@@ -288,37 +444,30 @@ export function CourseContentManager({
                         courseId: course.id,
                         title: String(formData.get("title") ?? ""),
                         summary: String(formData.get("summary") ?? ""),
-                        markdownContent: lectureMarkdown,
-                        orderIndex: Number(formData.get("orderIndex") ?? 1),
-                        estimatedMinutes: Number(formData.get("estimatedMinutes") ?? 0),
-                        isPublished: formData.get("isPublished") === "on",
-                        attachmentName: String(formData.get("attachmentName") ?? ""),
-                        attachmentUrl: String(formData.get("attachmentUrl") ?? ""),
+                        markdownContent: "",
+                        publicationStatus: "draft",
                       });
 
-                      if (result.ok) {
-                        setLectureMarkdown("");
-                        onSuccess(result.message, () => setAddLectureOpen(false));
+                      if (result.ok && result.lectureId) {
+                        toast.success(result.message);
+                        setAddLectureOpen(false);
+                        router.push(`/staff/courses/${course.id}/lectures/${result.lectureId}`);
                       } else {
-                        onError(result.message);
+                        onError(result.message || "Не удалось создать лекцию");
                       }
                     });
                   }}
                 >
                   <Input name="title" placeholder="Название лекции" required />
-                  <Input name="summary" placeholder="Краткое описание" />
-                  <Input name="orderIndex" type="number" min={1} defaultValue={1} />
-                  <Input name="estimatedMinutes" type="number" min={1} placeholder="Длительность (мин)" />
-                  <div>
-                    <Label className="mb-2 block">Контент лекции (Markdown)</Label>
-                    <MarkdownEditor value={lectureMarkdown} onChange={setLectureMarkdown} height={220} />
+                  <div className="space-y-2">
+                    <Label htmlFor="summary">Краткое описание</Label>
+                    <textarea
+                      id="summary"
+                      name="summary"
+                      rows={4}
+                      className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                    />
                   </div>
-                  <div className="flex items-center gap-2">
-                    <input id="isLecturePublished" name="isPublished" type="checkbox" />
-                    <Label htmlFor="isLecturePublished">Опубликована</Label>
-                  </div>
-                  <Input name="attachmentName" placeholder="Имя файла (опционально)" />
-                  <Input name="attachmentUrl" placeholder="URL файла (опционально)" />
                   <Button type="submit" className="w-full" disabled={isPending}>
                     Добавить лекцию
                   </Button>
@@ -346,7 +495,6 @@ export function CourseContentManager({
                         title: String(formData.get("title") ?? ""),
                         description: String(formData.get("description") ?? ""),
                         instructionsMarkdown: testMarkdown,
-                        orderIndex: Number(formData.get("orderIndex") ?? 1),
                         maxAttempts: Number(formData.get("maxAttempts") ?? 1),
                         gradingMode: String(formData.get("gradingMode") ?? "automatic") as
                           | "automatic"
@@ -369,7 +517,6 @@ export function CourseContentManager({
                 >
                   <Input name="title" placeholder="Название теста" required />
                   <Input name="description" placeholder="Описание" />
-                  <Input name="orderIndex" type="number" min={1} defaultValue={1} />
                   <Input name="maxAttempts" type="number" min={1} defaultValue={1} />
                   <div>
                     <Label className="mb-2 block">Инструкции (Markdown)</Label>
@@ -423,7 +570,17 @@ export function CourseContentManager({
                     <p className="text-sm font-medium">
                       #{block.orderIndex} [{block.type === "lecture" ? "Лекция" : "Тест"}] {block.title}
                     </p>
-                    <p className="text-xs text-muted-foreground">{block.isPublished ? "Опубликован" : "Черновик"}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {block.type === "lecture"
+                        ? block.publicationStatus === "published"
+                          ? "Опубликован"
+                          : block.publicationStatus === "archived"
+                            ? "Архив"
+                            : "Черновик"
+                        : block.isPublished
+                          ? "Опубликован"
+                          : "Черновик"}
+                    </p>
                   </div>
                   <div className="flex items-center gap-2">
                     <Button

@@ -1,14 +1,14 @@
 "use server";
 
-import { and, count, eq, sql } from "drizzle-orm";
+import { and, count, eq, ilike, inArray, notInArray, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 import { db } from "@/db";
 import {
+  courseContentOrder,
   courseEnrollments,
   courseTeachers,
   courses,
-  lectureFiles,
   lectures,
   questionOptions,
   questionValidationRules,
@@ -231,12 +231,9 @@ export async function upsertLecture(input: {
   title: string;
   summary?: string;
   markdownContent: string;
-  orderIndex: number;
   estimatedMinutes?: number;
-  isPublished?: boolean;
-  attachmentName?: string;
-  attachmentUrl?: string;
-}): Promise<ActionResult> {
+  publicationStatus?: "draft" | "published" | "archived";
+}): Promise<{ ok: boolean; message: string; lectureId?: string }> {
   const parsed = upsertLectureSchema.safeParse(input);
 
   if (!parsed.success) {
@@ -247,61 +244,72 @@ export async function upsertLecture(input: {
   const now = new Date();
 
   if (parsed.data.lectureId) {
+    const currentLecture = await db.query.lectures.findFirst({
+      where: and(eq(lectures.id, parsed.data.lectureId), eq(lectures.courseId, parsed.data.courseId)),
+    });
+
+    if (!currentLecture) {
+      return { ok: false, message: "Лекция не найдена" };
+    }
+
     await db
       .update(lectures)
       .set({
         title: parsed.data.title,
         summary: parsed.data.summary ?? null,
-        markdownContent: parsed.data.markdownContent,
-        orderIndex: parsed.data.orderIndex,
+        markdownContent: parsed.data.markdownContent ?? "",
+        orderIndex: currentLecture.orderIndex,
         estimatedMinutes: parsed.data.estimatedMinutes ?? null,
-        isPublished: parsed.data.isPublished,
+        publicationStatus: parsed.data.publicationStatus,
         updatedBy: user.id,
         updatedAt: now,
       })
       .where(and(eq(lectures.id, parsed.data.lectureId), eq(lectures.courseId, parsed.data.courseId)));
 
-    if (input.attachmentName && input.attachmentUrl) {
-      await db.insert(lectureFiles).values({
-        lectureId: parsed.data.lectureId,
-        fileName: input.attachmentName,
-        fileUrl: input.attachmentUrl,
-        uploadedBy: user.id,
-      });
-    }
-
+    revalidatePath(`/staff/courses/${parsed.data.courseId}`);
     revalidatePath(`/staff/courses/${parsed.data.courseId}/lectures`);
+    revalidatePath(`/staff/courses/${parsed.data.courseId}/lectures/${parsed.data.lectureId}`);
 
-    return { ok: true, message: "Лекция обновлена" };
+    return { ok: true, message: "Лекция обновлена", lectureId: parsed.data.lectureId };
   }
 
-  const [createdLecture] = await db
-    .insert(lectures)
-    .values({
+  const createdLecture = await db.transaction(async (tx) => {
+    const [maxOrder] = await tx
+      .select({ maxOrder: sql<number>`coalesce(max(${courseContentOrder.orderIndex}), 0)` })
+      .from(courseContentOrder)
+      .where(eq(courseContentOrder.courseId, parsed.data.courseId));
+
+    const nextOrder = Number(maxOrder?.maxOrder ?? 0) + 1;
+
+    const [created] = await tx
+      .insert(lectures)
+      .values({
+        courseId: parsed.data.courseId,
+        title: parsed.data.title,
+        summary: parsed.data.summary ?? null,
+        markdownContent: parsed.data.markdownContent ?? "",
+        orderIndex: nextOrder,
+        estimatedMinutes: parsed.data.estimatedMinutes ?? null,
+        publicationStatus: parsed.data.publicationStatus,
+        createdBy: user.id,
+        updatedBy: user.id,
+      })
+      .returning({ id: lectures.id });
+
+    await tx.insert(courseContentOrder).values({
       courseId: parsed.data.courseId,
-      title: parsed.data.title,
-      summary: parsed.data.summary ?? null,
-      markdownContent: parsed.data.markdownContent,
-      orderIndex: parsed.data.orderIndex,
-      estimatedMinutes: parsed.data.estimatedMinutes ?? null,
-      isPublished: parsed.data.isPublished,
-      createdBy: user.id,
-      updatedBy: user.id,
-    })
-    .returning({ id: lectures.id });
-
-  if (input.attachmentName && input.attachmentUrl) {
-    await db.insert(lectureFiles).values({
-      lectureId: createdLecture.id,
-      fileName: input.attachmentName,
-      fileUrl: input.attachmentUrl,
-      uploadedBy: user.id,
+      itemType: "lecture",
+      lectureId: created.id,
+      orderIndex: nextOrder,
     });
-  }
 
+    return created;
+  });
+
+  revalidatePath(`/staff/courses/${parsed.data.courseId}`);
   revalidatePath(`/staff/courses/${parsed.data.courseId}/lectures`);
 
-  return { ok: true, message: "Лекция создана" };
+  return { ok: true, message: "Лекция создана", lectureId: createdLecture.id };
 }
 
 export async function upsertTest(input: {
@@ -311,7 +319,7 @@ export async function upsertTest(input: {
   title: string;
   description?: string;
   instructionsMarkdown?: string;
-  orderIndex: number;
+  orderIndex?: number;
   maxAttempts: number;
   gradingMode: "automatic" | "semi_automatic" | "manual";
   openQuestionCheckMode: "ai" | "teacher";
@@ -327,6 +335,14 @@ export async function upsertTest(input: {
   const now = new Date();
 
   if (parsed.data.testId) {
+    const currentTest = await db.query.tests.findFirst({
+      where: and(eq(tests.id, parsed.data.testId), eq(tests.courseId, parsed.data.courseId)),
+    });
+
+    if (!currentTest) {
+      return { ok: false, message: "Тест не найден" };
+    }
+
     await db
       .update(tests)
       .set({
@@ -334,7 +350,7 @@ export async function upsertTest(input: {
         title: parsed.data.title,
         description: parsed.data.description ?? null,
         instructionsMarkdown: parsed.data.instructionsMarkdown ?? null,
-        orderIndex: parsed.data.orderIndex,
+        orderIndex: currentTest.orderIndex,
         maxAttempts: parsed.data.maxAttempts,
         gradingMode: parsed.data.gradingMode,
         openQuestionCheckMode: parsed.data.openQuestionCheckMode,
@@ -344,29 +360,49 @@ export async function upsertTest(input: {
       })
       .where(and(eq(tests.id, parsed.data.testId), eq(tests.courseId, parsed.data.courseId)));
 
+    revalidatePath(`/staff/courses/${parsed.data.courseId}`);
     revalidatePath(`/staff/courses/${parsed.data.courseId}/tests`);
 
     return { ok: true, message: "Тест обновлен", testId: parsed.data.testId };
   }
 
-  const [createdTest] = await db
-    .insert(tests)
-    .values({
-      courseId: parsed.data.courseId,
-      lectureId: parsed.data.lectureId ?? null,
-      title: parsed.data.title,
-      description: parsed.data.description ?? null,
-      instructionsMarkdown: parsed.data.instructionsMarkdown ?? null,
-      orderIndex: parsed.data.orderIndex,
-      maxAttempts: parsed.data.maxAttempts,
-      gradingMode: parsed.data.gradingMode,
-      openQuestionCheckMode: parsed.data.openQuestionCheckMode,
-      isPublished: parsed.data.isPublished,
-      createdBy: user.id,
-      updatedBy: user.id,
-    })
-    .returning({ id: tests.id });
+  const createdTest = await db.transaction(async (tx) => {
+    const [maxOrder] = await tx
+      .select({ maxOrder: sql<number>`coalesce(max(${courseContentOrder.orderIndex}), 0)` })
+      .from(courseContentOrder)
+      .where(eq(courseContentOrder.courseId, parsed.data.courseId));
 
+    const nextOrder = Number(maxOrder?.maxOrder ?? 0) + 1;
+
+    const [created] = await tx
+      .insert(tests)
+      .values({
+        courseId: parsed.data.courseId,
+        lectureId: parsed.data.lectureId ?? null,
+        title: parsed.data.title,
+        description: parsed.data.description ?? null,
+        instructionsMarkdown: parsed.data.instructionsMarkdown ?? null,
+        orderIndex: nextOrder,
+        maxAttempts: parsed.data.maxAttempts,
+        gradingMode: parsed.data.gradingMode,
+        openQuestionCheckMode: parsed.data.openQuestionCheckMode,
+        isPublished: parsed.data.isPublished,
+        createdBy: user.id,
+        updatedBy: user.id,
+      })
+      .returning({ id: tests.id });
+
+    await tx.insert(courseContentOrder).values({
+      courseId: parsed.data.courseId,
+      itemType: "test",
+      testId: created.id,
+      orderIndex: nextOrder,
+    });
+
+    return created;
+  });
+
+  revalidatePath(`/staff/courses/${parsed.data.courseId}`);
   revalidatePath(`/staff/courses/${parsed.data.courseId}/tests`);
 
   return { ok: true, message: "Тест создан", testId: createdTest.id };
@@ -619,42 +655,39 @@ export async function getCourseContentTimeline(courseId: string): Promise<Course
 
   await canAccessCourseByRole(parsed.data);
 
-  const [lectureRows, testRows] = await Promise.all([
-    db
-      .select({
-        id: lectures.id,
-        type: sql<"lecture">`'lecture'`,
-        orderIndex: lectures.orderIndex,
-        title: lectures.title,
-        isPublished: lectures.isPublished,
-        updatedAt: lectures.updatedAt,
-      })
-      .from(lectures)
-      .where(eq(lectures.courseId, parsed.data)),
-    db
-      .select({
-        id: tests.id,
-        type: sql<"test">`'test'`,
-        orderIndex: tests.orderIndex,
-        title: tests.title,
-        isPublished: tests.isPublished,
-        updatedAt: tests.updatedAt,
-      })
-      .from(tests)
-      .where(eq(tests.courseId, parsed.data)),
-  ]);
+  const rows = await db
+    .select({
+      id: sql<string>`coalesce(${courseContentOrder.lectureId}, ${courseContentOrder.testId})`,
+      type: courseContentOrder.itemType,
+      orderIndex: courseContentOrder.orderIndex,
+      lectureTitle: lectures.title,
+      testTitle: tests.title,
+      lecturePublicationStatus: lectures.publicationStatus,
+      testIsPublished: tests.isPublished,
+      lectureUpdatedAt: lectures.updatedAt,
+      testUpdatedAt: tests.updatedAt,
+    })
+    .from(courseContentOrder)
+    .leftJoin(lectures, eq(lectures.id, courseContentOrder.lectureId))
+    .leftJoin(tests, eq(tests.id, courseContentOrder.testId))
+    .where(eq(courseContentOrder.courseId, parsed.data))
+    .orderBy(courseContentOrder.orderIndex);
 
-  return [...lectureRows, ...testRows].sort((a, b) => {
-    if (a.orderIndex !== b.orderIndex) {
-      return a.orderIndex - b.orderIndex;
-    }
-
-    if (a.type !== b.type) {
-      return a.type.localeCompare(b.type);
-    }
-
-    return b.updatedAt.getTime() - a.updatedAt.getTime();
-  });
+  return rows.map((row) => ({
+    id: row.id,
+    type: row.type,
+    orderIndex: row.orderIndex,
+    title: row.type === "lecture" ? (row.lectureTitle ?? "") : (row.testTitle ?? ""),
+    isPublished:
+      row.type === "lecture"
+        ? row.lecturePublicationStatus === "published"
+        : Boolean(row.testIsPublished),
+    publicationStatus:
+      row.type === "lecture"
+        ? (row.lecturePublicationStatus ?? "draft")
+        : null,
+    updatedAt: row.type === "lecture" ? (row.lectureUpdatedAt ?? new Date()) : (row.testUpdatedAt ?? new Date()),
+  }));
 }
 
 export async function moveCourseContentBlock(input: {
@@ -672,91 +705,58 @@ export async function moveCourseContentBlock(input: {
 
   await canAccessCourseByRole(parsedCourseId.data);
 
-  if (input.type === "lecture") {
-    const current = await db.query.lectures.findFirst({
-      where: and(eq(lectures.id, parsedBlockId.data), eq(lectures.courseId, parsedCourseId.data)),
-    });
+  const current = await db.query.courseContentOrder.findFirst({
+    where:
+      input.type === "lecture"
+        ? and(
+            eq(courseContentOrder.courseId, parsedCourseId.data),
+            eq(courseContentOrder.itemType, "lecture"),
+            eq(courseContentOrder.lectureId, parsedBlockId.data)
+          )
+        : and(
+            eq(courseContentOrder.courseId, parsedCourseId.data),
+            eq(courseContentOrder.itemType, "test"),
+            eq(courseContentOrder.testId, parsedBlockId.data)
+          ),
+  });
 
-    if (!current) {
-      return { ok: false, message: "Лекция не найдена" };
-    }
-
-    const nextIndex = input.direction === "up" ? current.orderIndex - 1 : current.orderIndex + 1;
-
-    if (nextIndex < 1) {
-      return { ok: false, message: "Блок уже на верхней позиции" };
-    }
-
-    const swapped = await db.query.lectures.findFirst({
-      where: and(eq(lectures.courseId, parsedCourseId.data), eq(lectures.orderIndex, nextIndex)),
-    });
-
-    await db.transaction(async (tx) => {
-      if (swapped) {
-        await tx
-          .update(lectures)
-          .set({ orderIndex: -1, updatedAt: new Date() })
-          .where(eq(lectures.id, current.id));
-
-        await tx
-          .update(lectures)
-          .set({ orderIndex: current.orderIndex, updatedAt: new Date() })
-          .where(eq(lectures.id, swapped.id));
-
-        await tx
-          .update(lectures)
-          .set({ orderIndex: nextIndex, updatedAt: new Date() })
-          .where(eq(lectures.id, current.id));
-      } else {
-        await tx
-          .update(lectures)
-          .set({ orderIndex: nextIndex, updatedAt: new Date() })
-          .where(eq(lectures.id, current.id));
-      }
-    });
-  } else {
-    const current = await db.query.tests.findFirst({
-      where: and(eq(tests.id, parsedBlockId.data), eq(tests.courseId, parsedCourseId.data)),
-    });
-
-    if (!current) {
-      return { ok: false, message: "Тест не найден" };
-    }
-
-    const nextIndex = input.direction === "up" ? current.orderIndex - 1 : current.orderIndex + 1;
-
-    if (nextIndex < 1) {
-      return { ok: false, message: "Блок уже на верхней позиции" };
-    }
-
-    const swapped = await db.query.tests.findFirst({
-      where: and(eq(tests.courseId, parsedCourseId.data), eq(tests.orderIndex, nextIndex)),
-    });
-
-    await db.transaction(async (tx) => {
-      if (swapped) {
-        await tx
-          .update(tests)
-          .set({ orderIndex: -1, updatedAt: new Date() })
-          .where(eq(tests.id, current.id));
-
-        await tx
-          .update(tests)
-          .set({ orderIndex: current.orderIndex, updatedAt: new Date() })
-          .where(eq(tests.id, swapped.id));
-
-        await tx
-          .update(tests)
-          .set({ orderIndex: nextIndex, updatedAt: new Date() })
-          .where(eq(tests.id, current.id));
-      } else {
-        await tx
-          .update(tests)
-          .set({ orderIndex: nextIndex, updatedAt: new Date() })
-          .where(eq(tests.id, current.id));
-      }
-    });
+  if (!current) {
+    return { ok: false, message: "Блок не найден" };
   }
+
+  const nextIndex = input.direction === "up" ? current.orderIndex - 1 : current.orderIndex + 1;
+
+  if (nextIndex < 1) {
+    return { ok: false, message: "Блок уже на верхней позиции" };
+  }
+
+  const swapped = await db.query.courseContentOrder.findFirst({
+    where: and(eq(courseContentOrder.courseId, parsedCourseId.data), eq(courseContentOrder.orderIndex, nextIndex)),
+  });
+
+  await db.transaction(async (tx) => {
+    if (swapped) {
+      await tx
+        .update(courseContentOrder)
+        .set({ orderIndex: -1 })
+        .where(eq(courseContentOrder.id, current.id));
+
+      await tx
+        .update(courseContentOrder)
+        .set({ orderIndex: current.orderIndex })
+        .where(eq(courseContentOrder.id, swapped.id));
+
+      await tx
+        .update(courseContentOrder)
+        .set({ orderIndex: nextIndex })
+        .where(eq(courseContentOrder.id, current.id));
+    } else {
+      await tx
+        .update(courseContentOrder)
+        .set({ orderIndex: nextIndex })
+        .where(eq(courseContentOrder.id, current.id));
+    }
+  });
 
   revalidatePath(`/staff/courses/${parsedCourseId.data}`);
   return { ok: true, message: "Позиция блока обновлена" };
@@ -778,7 +778,7 @@ export async function getCourseLecturesForStaff(courseId: string) {
       summary: lectures.summary,
       orderIndex: lectures.orderIndex,
       estimatedMinutes: lectures.estimatedMinutes,
-      isPublished: lectures.isPublished,
+      publicationStatus: lectures.publicationStatus,
       updatedAt: lectures.updatedAt,
     })
     .from(lectures)
@@ -870,6 +870,85 @@ export async function getAssignableUsersForAdmin() {
   const learners = allUsers.filter((user) => user.role === "learner");
 
   return { teachers, learners };
+}
+
+export async function searchAssignableUsersForAdmin(input: {
+  courseId: string;
+  roleScope: "teacher" | "learner";
+  query?: string;
+  limit?: number;
+}) {
+  const parsedCourseId = uuidSchema.safeParse(input.courseId);
+
+  if (!parsedCourseId.success) {
+    return [];
+  }
+
+  await requireAdminUser();
+
+  const query = input.query?.trim() ?? "";
+  const limit = Math.min(Math.max(input.limit ?? 20, 5), 50);
+
+  const alreadyAssigned =
+    input.roleScope === "teacher"
+      ? await db
+          .select({ id: courseTeachers.teacherId })
+          .from(courseTeachers)
+          .where(eq(courseTeachers.courseId, parsedCourseId.data))
+      : await db
+          .select({ id: courseEnrollments.learnerId })
+          .from(courseEnrollments)
+          .where(eq(courseEnrollments.courseId, parsedCourseId.data));
+
+  const assignedIds = alreadyAssigned.map((item) => item.id);
+  const roleFilter =
+    input.roleScope === "teacher"
+      ? inArray(userRoles.role, ["teacher", "admin"])
+      : eq(userRoles.role, "learner");
+
+  if (!roleFilter) {
+    return [];
+  }
+
+  const filters = [roleFilter];
+
+  if (assignedIds.length > 0) {
+    const notAssignedFilter = notInArray(users.id, assignedIds);
+
+    if (notAssignedFilter) {
+      filters.push(notAssignedFilter);
+    }
+  }
+
+  if (query.length > 0) {
+    const searchFilter = or(ilike(users.fullName, `%${query}%`), ilike(users.email, `%${query}%`));
+
+    if (searchFilter) {
+      filters.push(searchFilter);
+    }
+  }
+
+  const rows = await db
+    .select({
+      id: users.id,
+      fullName: users.fullName,
+      email: users.email,
+    })
+    .from(users)
+    .innerJoin(userRoles, eq(userRoles.userId, users.id))
+    .where(and(...filters))
+    .orderBy(users.fullName)
+    .limit(limit * 2);
+
+  const deduped = new Map<string, { id: string; fullName: string; email: string }>();
+
+  for (const row of rows) {
+    if (!deduped.has(row.id)) {
+      deduped.set(row.id, row);
+    }
+  }
+
+  return Array.from(deduped.values()).slice(0, limit);
 }
 
 export async function getAttemptsForCourseMonitoring(courseId: string) {

@@ -1,10 +1,11 @@
 "use server";
 
-import { and, count, eq, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 import { db } from "@/db";
 import {
+  courseContentOrder,
   courseEnrollments,
   courses,
   lectureProgress,
@@ -20,7 +21,12 @@ import {
 import { verifyPassword, hashPassword } from "@/lib/auth/password";
 import { gradeQuestion } from "@/lib/lms/grading";
 import { requireCourseLearnerAccess, requireLearnerUser, requireUser } from "@/lib/lms/guards";
-import type { ActionResult, LearnerCourseCard, LearnerCourseDetails } from "@/lib/lms/types";
+import type {
+  ActionResult,
+  LearnerCourseCard,
+  LearnerCourseDetails,
+  LearnerNextBlock,
+} from "@/lib/lms/types";
 import {
   changePasswordSchema,
   markLectureProgressSchema,
@@ -74,14 +80,15 @@ export async function getLearnerCourseDetails(courseId: string): Promise<Learner
       id: lectures.id,
       title: lectures.title,
       summary: lectures.summary,
-      markdownContent: lectures.markdownContent,
-      orderIndex: lectures.orderIndex,
-      estimatedMinutes: lectures.estimatedMinutes,
-      isPublished: lectures.isPublished,
+      orderIndex: courseContentOrder.orderIndex,
       progressStatus: lectureProgress.status,
       progressPercent: lectureProgress.progressPercent,
     })
     .from(lectures)
+    .innerJoin(
+      courseContentOrder,
+      and(eq(courseContentOrder.lectureId, lectures.id), eq(courseContentOrder.courseId, lectures.courseId))
+    )
     .leftJoin(
       lectureProgress,
       and(
@@ -90,19 +97,24 @@ export async function getLearnerCourseDetails(courseId: string): Promise<Learner
         eq(lectureProgress.courseEnrollmentId, enrollment.id)
       )
     )
-    .where(and(eq(lectures.courseId, parsedCourseId.data), eq(lectures.isPublished, true)))
-    .orderBy(lectures.orderIndex);
+    .where(and(eq(lectures.courseId, parsedCourseId.data), eq(lectures.publicationStatus, "published")))
+    .orderBy(courseContentOrder.orderIndex);
 
   const testsRows = await db
     .select({
       id: tests.id,
       title: tests.title,
       description: tests.description,
+      orderIndex: courseContentOrder.orderIndex,
       maxAttempts: tests.maxAttempts,
     })
     .from(tests)
+    .innerJoin(
+      courseContentOrder,
+      and(eq(courseContentOrder.testId, tests.id), eq(courseContentOrder.courseId, tests.courseId))
+    )
     .where(and(eq(tests.courseId, parsedCourseId.data), eq(tests.isPublished, true)))
-    .orderBy(tests.orderIndex);
+    .orderBy(courseContentOrder.orderIndex);
 
   const testsWithAttempts = await Promise.all(
     testsRows.map(async (test) => {
@@ -121,17 +133,68 @@ export async function getLearnerCourseDetails(courseId: string): Promise<Learner
     })
   );
 
+  const lectureMap = new Map(
+    lectureRows.map((lecture) => [
+      lecture.id,
+      {
+        id: lecture.id,
+        type: "lecture" as const,
+        orderIndex: lecture.orderIndex,
+        title: lecture.title,
+        summary: lecture.summary,
+        progressStatus: lecture.progressStatus ?? "not_started",
+        progressPercent: lecture.progressPercent ?? 0,
+      },
+    ])
+  );
+
+  const testMap = new Map(
+    testsWithAttempts.map((test) => [
+      test.id,
+      {
+        id: test.id,
+        type: "test" as const,
+        orderIndex: test.orderIndex,
+        title: test.title,
+        description: test.description,
+        maxAttempts: test.maxAttempts,
+        attemptsUsed: test.attemptsUsed,
+        canStartAttempt: test.canStartAttempt,
+      },
+    ])
+  );
+
+  const contentRows = await db
+    .select({
+      itemType: courseContentOrder.itemType,
+      lectureId: courseContentOrder.lectureId,
+      testId: courseContentOrder.testId,
+      orderIndex: courseContentOrder.orderIndex,
+    })
+    .from(courseContentOrder)
+    .where(eq(courseContentOrder.courseId, parsedCourseId.data))
+    .orderBy(courseContentOrder.orderIndex);
+
+  const contentBlocks = contentRows
+    .map((row) => {
+      if (row.itemType === "lecture" && row.lectureId) {
+        return lectureMap.get(row.lectureId) ?? null;
+      }
+
+      if (row.itemType === "test" && row.testId) {
+        return testMap.get(row.testId) ?? null;
+      }
+
+      return null;
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
   return {
     enrollmentId: enrollment.id,
     courseId: course.id,
     courseTitle: course.title,
     courseDescription: course.description,
-    lectures: lectureRows.map((lecture) => ({
-      ...lecture,
-      progressStatus: lecture.progressStatus ?? "not_started",
-      progressPercent: lecture.progressPercent ?? 0,
-    })),
-    tests: testsWithAttempts,
+    contentBlocks,
   };
 }
 
@@ -157,6 +220,10 @@ export async function getLearnerLectureDetails(courseId: string, lectureId: stri
       progressPercent: lectureProgress.progressPercent,
     })
     .from(lectures)
+    .innerJoin(
+      courseContentOrder,
+      and(eq(courseContentOrder.lectureId, lectures.id), eq(courseContentOrder.courseId, lectures.courseId))
+    )
     .leftJoin(
       lectureProgress,
       and(
@@ -165,18 +232,63 @@ export async function getLearnerLectureDetails(courseId: string, lectureId: stri
         eq(lectureProgress.courseEnrollmentId, enrollment.id)
       )
     )
-    .where(and(eq(lectures.id, parsedLectureId.data), eq(lectures.courseId, parsedCourseId.data), eq(lectures.isPublished, true)))
+    .where(
+      and(
+        eq(lectures.id, parsedLectureId.data),
+        eq(lectures.courseId, parsedCourseId.data),
+        eq(lectures.publicationStatus, "published")
+      )
+    )
     .limit(1);
 
   if (!lecture[0]) {
     return null;
   }
 
-  const relatedTests = await db
-    .select({ id: tests.id, title: tests.title })
-    .from(tests)
-    .where(and(eq(tests.courseId, parsedCourseId.data), eq(tests.isPublished, true)))
-    .orderBy(tests.orderIndex);
+  const upcomingBlocks = await db
+    .select({
+      itemType: courseContentOrder.itemType,
+      lectureId: courseContentOrder.lectureId,
+      testId: courseContentOrder.testId,
+      lectureTitle: lectures.title,
+      testTitle: tests.title,
+      lectureStatus: lectures.publicationStatus,
+      testPublished: tests.isPublished,
+    })
+    .from(courseContentOrder)
+    .leftJoin(lectures, eq(lectures.id, courseContentOrder.lectureId))
+    .leftJoin(tests, eq(tests.id, courseContentOrder.testId))
+    .where(
+      and(
+        eq(courseContentOrder.courseId, parsedCourseId.data),
+        gt(courseContentOrder.orderIndex, lecture[0].orderIndex)
+      )
+    )
+    .orderBy(asc(courseContentOrder.orderIndex));
+
+  let nextBlock: LearnerNextBlock | null = null;
+
+  for (const block of upcomingBlocks) {
+    if (block.itemType === "lecture" && block.lectureId && block.lectureStatus === "published") {
+      nextBlock = {
+        id: block.lectureId,
+        type: "lecture",
+        title: block.lectureTitle ?? "Следующая лекция",
+        href: `/learner/courses/${parsedCourseId.data}/lectures/${block.lectureId}`,
+      };
+      break;
+    }
+
+    if (block.itemType === "test" && block.testId && block.testPublished) {
+      nextBlock = {
+        id: block.testId,
+        type: "test",
+        title: block.testTitle ?? "Следующий тест",
+        href: `/learner/tests/${block.testId}`,
+      };
+      break;
+    }
+  }
 
   return {
     lecture: {
@@ -184,7 +296,7 @@ export async function getLearnerLectureDetails(courseId: string, lectureId: stri
       progressStatus: lecture[0].progressStatus ?? "not_started",
       progressPercent: lecture[0].progressPercent ?? 0,
     },
-    relatedTests,
+    nextBlock,
   };
 }
 
