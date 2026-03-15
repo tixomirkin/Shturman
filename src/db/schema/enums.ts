@@ -39,19 +39,15 @@ export const testQuestionTypeEnum = pgEnum("test_question_type", [
   "single_choice",
   "multiple_choice",
   "ordering",
+  "number",
   "open_text",
   "one_word",
 ]);
 
-export const testGradingModeEnum = pgEnum("test_grading_mode", [
-  "automatic",
-  "semi_automatic",
-  "manual",
-]);
-
-export const openQuestionCheckModeEnum = pgEnum("open_question_check_mode", [
+export const questionCheckModeEnum = pgEnum("question_check_mode", [
+  "simple",
   "ai",
-  "teacher",
+  "manual",
 ]);
 
 export const testAttemptStatusEnum = pgEnum("test_attempt_status", [

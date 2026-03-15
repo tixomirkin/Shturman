@@ -1,7 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { getLectureByIdForStaff, upsertLecture } from "@/app/(protected)/staff/actions";
+import {
+  deleteLectureFile,
+  getLectureByIdForStaff,
+  uploadLectureFile,
+  upsertLecture,
+} from "@/app/(protected)/staff/actions";
+import { LectureFilesManager } from "@/components/staff/lecture-files-manager";
 import { LectureEditorForm } from "@/components/staff/lecture-editor-form";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -63,6 +69,28 @@ export default async function LectureEditPage({
           />
         </CardContent>
       </Card>
+
+      <LectureFilesManager
+        files={lecture.files}
+        uploadAction={async (formData) => {
+          "use server";
+
+          const result = await uploadLectureFile(courseId, lectureId, formData);
+
+          if (!result.ok) {
+            throw new Error(result.message);
+          }
+        }}
+        deleteAction={async (fileId) => {
+          "use server";
+
+          const result = await deleteLectureFile(courseId, lectureId, fileId);
+
+          if (!result.ok) {
+            throw new Error(result.message);
+          }
+        }}
+      />
     </div>
   );
 }

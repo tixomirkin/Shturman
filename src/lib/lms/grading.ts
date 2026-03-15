@@ -1,25 +1,43 @@
 import type { InferSelectModel } from "drizzle-orm";
 
-import type { questionOptions, questionValidationRules, testQuestions } from "@/db/schema";
+import type { questionOptions, testQuestions } from "@/db/schema";
 
 type TestQuestion = InferSelectModel<typeof testQuestions>;
 type QuestionOption = InferSelectModel<typeof questionOptions>;
-type ValidationRule = InferSelectModel<typeof questionValidationRules>;
 
 function normalizeText(input: string, caseSensitive: boolean) {
   const trimmed = input.trim();
   return caseSensitive ? trimmed : trimmed.toLowerCase();
 }
 
+function parseNumber(input: string | null | undefined) {
+  if (!input) {
+    return null;
+  }
+
+  const normalized = input.replace(",", ".").trim();
+  const parsed = Number(normalized);
+
+  if (Number.isNaN(parsed) || !Number.isFinite(parsed)) {
+    return null;
+  }
+
+  return parsed;
+}
+
 export function gradeQuestion(input: {
   question: TestQuestion;
   options: QuestionOption[];
-  validationRule?: ValidationRule | null;
   answerText?: string | null;
   selectedOptionIds?: string[] | null;
   orderedOptionIds?: string[] | null;
 }): { autoScore: number; gradingStatus: "auto_graded" | "pending" } {
   const maxPoints = Number(input.question.points);
+  const checkMode = input.question.checkMode ?? "simple";
+
+  if (["number", "one_word", "open_text"].includes(input.question.type) && checkMode !== "simple") {
+    return { autoScore: 0, gradingStatus: "pending" };
+  }
 
   if (input.question.type === "open_text") {
     return { autoScore: 0, gradingStatus: "pending" };
@@ -61,14 +79,35 @@ export function gradeQuestion(input: {
     };
   }
 
-  const rule = input.validationRule;
+  if (input.question.type === "number") {
+    const tolerance = Number(input.question.numberTolerance ?? 0);
+    const answerNumber = parseNumber(input.answerText);
+    const acceptedAnswers = input.question.acceptedAnswers ?? [];
 
-  if (!rule) {
-    return { autoScore: 0, gradingStatus: "auto_graded" };
+    if (answerNumber === null || acceptedAnswers.length === 0) {
+      return { autoScore: 0, gradingStatus: "auto_graded" };
+    }
+
+    const matches = acceptedAnswers.some((item) => {
+      const acceptedNumber = parseNumber(item);
+
+      if (acceptedNumber === null) {
+        return false;
+      }
+
+      return Math.abs(acceptedNumber - answerNumber) <= tolerance;
+    });
+
+    return {
+      autoScore: matches ? maxPoints : 0,
+      gradingStatus: "auto_graded",
+    };
   }
 
-  const answer = normalizeText(input.answerText ?? "", rule.caseSensitive);
-  const accepted = (rule.acceptedAnswers ?? []).map((item) => normalizeText(item, rule.caseSensitive));
+  const answer = normalizeText(input.answerText ?? "", input.question.caseSensitive ?? false);
+  const accepted = (input.question.acceptedAnswers ?? []).map((item) =>
+    normalizeText(item, input.question.caseSensitive ?? false)
+  );
 
   return {
     autoScore: accepted.includes(answer) ? maxPoints : 0,

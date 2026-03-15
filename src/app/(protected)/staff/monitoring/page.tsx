@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { getAttemptsForCourseMonitoring, getCourseMonitoring, getStaffCourses } from "@/app/(protected)/staff/actions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -68,9 +70,14 @@ export default async function StaffMonitoringPage({
                 <p className="font-medium">
                   {attempt.learnerName} - {attempt.testTitle}
                 </p>
-                <p className="text-muted-foreground">
+                <p className="text-muted-foreground mb-1">
                   Попытка #{attempt.attemptNumber} | Статус: {attempt.status} | Балл: {attempt.finalScore ?? "0.00"}
                 </p>
+                {attempt.status === "submitted" ? (
+                  <Link href={`/staff/review/${attempt.attemptId}`} className="text-xs text-primary underline-offset-4 hover:underline">
+                    На проверку
+                  </Link>
+                ) : null}
               </div>
             ))
           )}

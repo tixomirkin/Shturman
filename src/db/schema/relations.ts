@@ -10,7 +10,6 @@ import {
 import { lectureFiles, lectureProgress, lectures } from "@/db/schema/lectures";
 import {
   questionOptions,
-  questionValidationRules,
   testQuestions,
   tests,
 } from "@/db/schema/tests";
@@ -142,10 +141,6 @@ export const testQuestionsRelations = relations(testQuestions, ({ one, many }) =
     references: [tests.id],
   }),
   options: many(questionOptions),
-  validationRule: one(questionValidationRules, {
-    fields: [testQuestions.id],
-    references: [questionValidationRules.questionId],
-  }),
   answers: many(testAnswers),
 }));
 
@@ -155,16 +150,6 @@ export const questionOptionsRelations = relations(questionOptions, ({ one }) => 
     references: [testQuestions.id],
   }),
 }));
-
-export const questionValidationRulesRelations = relations(
-  questionValidationRules,
-  ({ one }) => ({
-    question: one(testQuestions, {
-      fields: [questionValidationRules.questionId],
-      references: [testQuestions.id],
-    }),
-  })
-);
 
 export const testAttemptsRelations = relations(testAttempts, ({ one, many }) => ({
   test: one(tests, {

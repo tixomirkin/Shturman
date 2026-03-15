@@ -10,6 +10,14 @@ export type LearnerCourseCard = {
   enrollmentStatus: "active" | "completed" | "removed";
 };
 
+export type LectureFileItem = {
+  id: string;
+  fileName: string;
+  sizeBytes: number | null;
+  mimeType: string | null;
+  createdAt: Date;
+};
+
 export type LearnerLecture = {
   id: string;
   title: string;
@@ -20,6 +28,7 @@ export type LearnerLecture = {
   isPublished: boolean;
   progressStatus: "not_started" | "in_progress" | "completed";
   progressPercent: number;
+  files: LectureFileItem[];
 };
 
 export type LearnerTestSummary = {

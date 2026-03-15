@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { getTestByIdForStaff, upsertTest } from "@/app/(protected)/staff/actions";
+import { getTestByIdForStaff, getTestQuestionsForStaff, upsertTest } from "@/app/(protected)/staff/actions";
+import { QuestionBuilder } from "@/components/staff/question-builder";
 import { TestEditorForm } from "@/components/staff/test-editor-form";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,7 +13,10 @@ export default async function TestEditPage({
   params: Promise<{ courseId: string; testId: string }>;
 }) {
   const { courseId, testId } = await params;
-  const test = await getTestByIdForStaff(courseId, testId);
+  const [test, questions] = await Promise.all([
+    getTestByIdForStaff(courseId, testId),
+    getTestQuestionsForStaff(testId),
+  ]);
 
   if (!test) {
     notFound();
@@ -38,8 +42,6 @@ export default async function TestEditPage({
               description: test.description ?? "",
               instructionsMarkdown: test.instructionsMarkdown ?? "",
               maxAttempts: test.maxAttempts,
-              gradingMode: test.gradingMode,
-              openQuestionCheckMode: test.openQuestionCheckMode,
               isPublished: test.isPublished,
             }}
             action={async (formData) => {
@@ -52,17 +54,19 @@ export default async function TestEditPage({
                 description: String(formData.get("description") ?? ""),
                 instructionsMarkdown: String(formData.get("instructionsMarkdown") ?? ""),
                 maxAttempts: Number(formData.get("maxAttempts") ?? 1),
-                gradingMode: String(formData.get("gradingMode") ?? "automatic") as
-                  | "automatic"
-                  | "semi_automatic"
-                  | "manual",
-                openQuestionCheckMode: String(formData.get("openQuestionCheckMode") ?? "teacher") as
-                  | "ai"
-                  | "teacher",
                 isPublished: formData.get("isPublished") === "on",
               });
             }}
           />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Вопросы теста</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <QuestionBuilder testId={test.id} initialQuestions={questions} />
         </CardContent>
       </Card>
     </div>

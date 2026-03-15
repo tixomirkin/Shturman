@@ -14,8 +14,7 @@ import {
 
 import { courses } from "@/db/schema/courses";
 import {
-  openQuestionCheckModeEnum,
-  testGradingModeEnum,
+  questionCheckModeEnum,
   testQuestionTypeEnum,
 } from "@/db/schema/enums";
 import { lectures } from "@/db/schema/lectures";
@@ -36,12 +35,6 @@ export const tests = pgTable(
     instructionsMarkdown: text("instructions_markdown"),
     orderIndex: integer("order_index").notNull(),
     isPublished: boolean("is_published").notNull().default(false),
-    gradingMode: testGradingModeEnum("grading_mode")
-      .notNull()
-      .default("automatic"),
-    openQuestionCheckMode: openQuestionCheckModeEnum("open_question_check_mode")
-      .notNull()
-      .default("ai"),
     maxAttempts: integer("max_attempts").notNull().default(1),
     passingScorePercent: numeric("passing_score_percent", {
       precision: 5,
@@ -69,7 +62,6 @@ export const tests = pgTable(
     uniqueIndex("tests_course_order_uidx").on(table.courseId, table.orderIndex),
     index("tests_course_idx").on(table.courseId),
     index("tests_lecture_idx").on(table.lectureId),
-    index("tests_grading_mode_idx").on(table.gradingMode),
   ]
 );
 
@@ -84,6 +76,11 @@ export const testQuestions = pgTable(
     prompt: text("prompt").notNull(),
     helpText: text("help_text"),
     points: numeric("points", { precision: 7, scale: 2 }).notNull().default("1"),
+    checkMode: questionCheckModeEnum("check_mode").notNull().default("simple"),
+    acceptedAnswers: jsonb("accepted_answers").$type<string[]>().notNull().default([]),
+    caseSensitive: boolean("case_sensitive").notNull().default(false),
+    aiRubric: text("ai_rubric"),
+    numberTolerance: numeric("number_tolerance", { precision: 10, scale: 4 }),
     orderIndex: integer("order_index").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -120,29 +117,4 @@ export const questionOptions = pgTable(
     ),
     index("question_options_question_idx").on(table.questionId),
   ]
-);
-
-export const questionValidationRules = pgTable(
-  "question_validation_rules",
-  {
-    id: uuid("id").defaultRandom().primaryKey(),
-    questionId: uuid("question_id")
-      .notNull()
-      .references(() => testQuestions.id, { onDelete: "cascade" }),
-    caseSensitive: boolean("case_sensitive").notNull().default(false),
-    acceptedAnswers: jsonb("accepted_answers")
-      .$type<string[]>()
-      .notNull()
-      .default([]),
-    aiRubric: text("ai_rubric"),
-    minWords: integer("min_words"),
-    maxWords: integer("max_words"),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-  },
-  (table) => [uniqueIndex("question_validation_rules_question_uidx").on(table.questionId)]
 );

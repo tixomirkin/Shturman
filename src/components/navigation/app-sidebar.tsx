@@ -75,6 +75,7 @@ export function AppSidebar({ initialUser }: { initialUser: AuthUser }) {
     { href: "/staff/dashboard", label: "Дашборд", icon: LayoutDashboard },
     { href: "/staff/courses", label: "Курсы", icon: ClipboardCheck },
     { href: "/staff/monitoring", label: "Мониторинг", icon: ShieldCheck },
+    { href: "/staff/review", label: "Проверка", icon: ShieldCheck },
     { href: "/profile", label: "Профиль", icon: UserCog },
   ];
 

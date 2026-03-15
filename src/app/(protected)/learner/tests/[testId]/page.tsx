@@ -170,6 +170,14 @@ export default async function LearnerTestPage({
                         answerText: String(formData.get(fieldName("text", question.id)) ?? ""),
                       });
                     }
+
+                    if (question.type === "number") {
+                      await saveTestAnswer({
+                        attemptId: selectedAttempt.id,
+                        questionId: question.id,
+                        answerText: String(formData.get(fieldName("number", question.id)) ?? ""),
+                      });
+                    }
                   }
 
                   await submitTestAttempt(selectedAttempt.id);
@@ -230,6 +238,16 @@ export default async function LearnerTestPage({
                           rows={question.type === "open_text" ? 4 : 2}
                           className="w-full rounded-md border bg-background px-3 py-2 text-sm"
                           placeholder="Введите ответ"
+                        />
+                      ) : null}
+
+                      {question.type === "number" ? (
+                        <input
+                          type="number"
+                          step="any"
+                          name={fieldName("number", question.id)}
+                          className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                          placeholder="Введите число"
                         />
                       ) : null}
                     </div>

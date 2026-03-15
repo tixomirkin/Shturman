@@ -496,13 +496,6 @@ export function CourseContentManager({
                         description: String(formData.get("description") ?? ""),
                         instructionsMarkdown: testMarkdown,
                         maxAttempts: Number(formData.get("maxAttempts") ?? 1),
-                        gradingMode: String(formData.get("gradingMode") ?? "automatic") as
-                          | "automatic"
-                          | "semi_automatic"
-                          | "manual",
-                        openQuestionCheckMode: String(formData.get("openQuestionCheckMode") ?? "teacher") as
-                          | "ai"
-                          | "teacher",
                         isPublished: formData.get("isPublished") === "on",
                       });
 
@@ -522,25 +515,6 @@ export function CourseContentManager({
                     <Label className="mb-2 block">Инструкции (Markdown)</Label>
                     <MarkdownEditor value={testMarkdown} onChange={setTestMarkdown} height={180} />
                   </div>
-                  <Select name="gradingMode" defaultValue="automatic">
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="automatic">Автоматический</SelectItem>
-                      <SelectItem value="semi_automatic">Полуавтоматический</SelectItem>
-                      <SelectItem value="manual">Ручной</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Select name="openQuestionCheckMode" defaultValue="teacher">
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="teacher">Преподаватель</SelectItem>
-                      <SelectItem value="ai">ИИ</SelectItem>
-                    </SelectContent>
-                  </Select>
                   <div className="flex items-center gap-2">
                     <input id="isTestPublished" name="isPublished" type="checkbox" />
                     <Label htmlFor="isTestPublished">Опубликован</Label>

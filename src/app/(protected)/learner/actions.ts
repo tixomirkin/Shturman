@@ -8,9 +8,9 @@ import {
   courseContentOrder,
   courseEnrollments,
   courses,
+  lectureFiles,
   lectureProgress,
   lectures,
-  questionValidationRules,
   questionOptions,
   testAnswers,
   testAttempts,
@@ -23,6 +23,7 @@ import { gradeQuestion } from "@/lib/lms/grading";
 import { requireCourseLearnerAccess, requireLearnerUser, requireUser } from "@/lib/lms/guards";
 import type {
   ActionResult,
+  LectureFileItem,
   LearnerCourseCard,
   LearnerCourseDetails,
   LearnerNextBlock,
@@ -245,6 +246,18 @@ export async function getLearnerLectureDetails(courseId: string, lectureId: stri
     return null;
   }
 
+  const files = await db
+    .select({
+      id: lectureFiles.id,
+      fileName: lectureFiles.fileName,
+      sizeBytes: lectureFiles.sizeBytes,
+      mimeType: lectureFiles.mimeType,
+      createdAt: lectureFiles.createdAt,
+    })
+    .from(lectureFiles)
+    .where(eq(lectureFiles.lectureId, lecture[0].id))
+    .orderBy(asc(lectureFiles.createdAt));
+
   const upcomingBlocks = await db
     .select({
       itemType: courseContentOrder.itemType,
@@ -295,6 +308,7 @@ export async function getLearnerLectureDetails(courseId: string, lectureId: stri
       ...lecture[0],
       progressStatus: lecture[0].progressStatus ?? "not_started",
       progressPercent: lecture[0].progressPercent ?? 0,
+      files: files satisfies LectureFileItem[],
     },
     nextBlock,
   };
@@ -473,14 +487,9 @@ export async function saveTestAnswer(input: {
     .from(questionOptions)
     .where(eq(questionOptions.questionId, question.id));
 
-  const validationRule = await db.query.questionValidationRules.findFirst({
-    where: eq(questionValidationRules.questionId, question.id),
-  });
-
   const grading = gradeQuestion({
     question,
     options,
-    validationRule,
     answerText: parsed.data.answerText,
     selectedOptionIds: parsed.data.selectedOptionIds,
     orderedOptionIds: parsed.data.orderedOptionIds,
@@ -562,6 +571,7 @@ export async function submitTestAttempt(attemptId: string): Promise<ActionResult
 
   revalidatePath(`/learner/tests/${attempt.testId}`);
   revalidatePath("/staff/monitoring");
+  revalidatePath("/staff/review");
 
   return {
     ok: true,

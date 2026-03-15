@@ -8,6 +8,7 @@ import { getLearnerLectureDetails, markLectureProgress } from "@/app/(protected)
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatFileSize } from "@/lib/lms/lecture-files";
 
 export default async function LearnerLecturePage({
   params,
@@ -46,6 +47,30 @@ export default async function LearnerLecturePage({
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{data.lecture.markdownContent}</ReactMarkdown>
         </CardContent>
       </Card>
+
+      {data.lecture.files.length ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Файлы лекции</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {data.lecture.files.map((file) => (
+              <div
+                key={file.id}
+                className="flex flex-col gap-3 rounded-lg border p-3 md:flex-row md:items-center md:justify-between"
+              >
+                <div>
+                  <p className="font-medium">{file.fileName}</p>
+                  <p className="text-sm text-muted-foreground">{formatFileSize(file.sizeBytes)}</p>
+                </div>
+                <Button asChild variant="outline">
+                  <a href={`/api/lecture-files/${file.id}`}>Скачать файл</a>
+                </Button>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
 
       <div className="flex flex-wrap gap-2">
         <form
