@@ -1,6 +1,6 @@
 "use server";
 
-import { and, asc, count, eq, gt, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 import { db } from "@/db";
@@ -51,7 +51,12 @@ export async function getLearnerCourses(): Promise<LearnerCourseCard[]> {
     })
     .from(courseEnrollments)
     .innerJoin(courses, eq(courses.id, courseEnrollments.courseId))
-    .where(and(eq(courseEnrollments.learnerId, user.id), eq(courseEnrollments.status, "active")))
+    .where(
+      and(
+        eq(courseEnrollments.learnerId, user.id),
+        inArray(courseEnrollments.status, ["active", "completed"])
+      )
+    )
     .orderBy(courses.title);
 
   return rows;
@@ -195,6 +200,8 @@ export async function getLearnerCourseDetails(courseId: string): Promise<Learner
     courseId: course.id,
     courseTitle: course.title,
     courseDescription: course.description,
+    enrollmentStatus: enrollment.status,
+    progressPercent: enrollment.progressPercent,
     contentBlocks,
   };
 }
@@ -336,7 +343,11 @@ export async function markLectureProgress(
   }
 
   const enrollment = await db.query.courseEnrollments.findFirst({
-    where: and(eq(courseEnrollments.courseId, lecture.courseId), eq(courseEnrollments.learnerId, user.id)),
+    where: and(
+      eq(courseEnrollments.courseId, lecture.courseId),
+      eq(courseEnrollments.learnerId, user.id),
+      inArray(courseEnrollments.status, ["active", "completed"])
+    ),
   });
 
   if (!enrollment) {
@@ -413,7 +424,11 @@ export async function startTestAttempt(testId: string): Promise<{ ok: boolean; m
   }
 
   const enrollment = await db.query.courseEnrollments.findFirst({
-    where: and(eq(courseEnrollments.courseId, test.courseId), eq(courseEnrollments.learnerId, user.id)),
+    where: and(
+      eq(courseEnrollments.courseId, test.courseId),
+      eq(courseEnrollments.learnerId, user.id),
+      inArray(courseEnrollments.status, ["active", "completed"])
+    ),
   });
 
   if (!enrollment) {

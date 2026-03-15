@@ -73,6 +73,8 @@ export type LearnerCourseDetails = {
   courseId: string;
   courseTitle: string;
   courseDescription: string | null;
+  enrollmentStatus: "active" | "completed" | "removed";
+  progressPercent: number;
   contentBlocks: LearnerCourseContentBlock[];
 };
 

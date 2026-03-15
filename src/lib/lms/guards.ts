@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { redirect } from "next/navigation";
 
 import { db } from "@/db";
@@ -72,7 +72,11 @@ export async function requireCourseLearnerAccess(courseId: string) {
   const user = await requireLearnerUser();
 
   const enrollment = await db.query.courseEnrollments.findFirst({
-    where: and(eq(courseEnrollments.courseId, courseId), eq(courseEnrollments.learnerId, user.id)),
+    where: and(
+      eq(courseEnrollments.courseId, courseId),
+      eq(courseEnrollments.learnerId, user.id),
+      inArray(courseEnrollments.status, ["active", "completed"])
+    ),
   });
 
   if (!enrollment) {

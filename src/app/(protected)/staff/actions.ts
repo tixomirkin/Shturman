@@ -247,22 +247,83 @@ export async function enrollLearner(courseId: string, learnerId: string): Promis
   }
 
   const user = await requireAdminUser();
+  const existingEnrollment = await db.query.courseEnrollments.findFirst({
+    where: and(
+      eq(courseEnrollments.courseId, parsed.data.courseId),
+      eq(courseEnrollments.learnerId, parsed.data.learnerId)
+    ),
+  });
 
-  await db
-    .insert(courseEnrollments)
-    .values({
-      courseId: parsed.data.courseId,
-      learnerId: parsed.data.learnerId,
-      assignedBy: user.id,
-      status: "active",
-      progressPercent: 0,
-    })
-    .onConflictDoNothing();
+  if (existingEnrollment) {
+    if (existingEnrollment.status !== "removed") {
+      return { ok: false, message: "Слушатель уже зачислен на курс" };
+    }
+
+    await db
+      .update(courseEnrollments)
+      .set({
+        status: "active",
+        assignedBy: user.id,
+        enrolledAt: new Date(),
+        completedAt: null,
+      })
+      .where(eq(courseEnrollments.id, existingEnrollment.id));
+  } else {
+    await db
+      .insert(courseEnrollments)
+      .values({
+        courseId: parsed.data.courseId,
+        learnerId: parsed.data.learnerId,
+        assignedBy: user.id,
+        status: "active",
+        progressPercent: 0,
+      })
+      .onConflictDoNothing();
+  }
 
   revalidatePath(`/staff/courses/${parsed.data.courseId}`);
   revalidatePath("/staff/monitoring");
+  revalidatePath("/learner/courses");
 
-  return { ok: true, message: "Слушатель зачислен" };
+  return {
+    ok: true,
+    message: existingEnrollment ? "Слушатель повторно активирован на курсе" : "Слушатель зачислен",
+  };
+}
+
+export async function unenrollLearner(courseId: string, learnerId: string): Promise<ActionResult> {
+  const parsed = enrollLearnerSchema.safeParse({ courseId, learnerId });
+
+  if (!parsed.success) {
+    return { ok: false, message: "Некорректные данные" };
+  }
+
+  await requireAdminUser();
+
+  const enrollment = await db.query.courseEnrollments.findFirst({
+    where: and(
+      eq(courseEnrollments.courseId, parsed.data.courseId),
+      eq(courseEnrollments.learnerId, parsed.data.learnerId)
+    ),
+  });
+
+  if (!enrollment || enrollment.status === "removed") {
+    return { ok: false, message: "Слушатель уже удален с курса" };
+  }
+
+  await db
+    .update(courseEnrollments)
+    .set({
+      status: "removed",
+      completedAt: null,
+    })
+    .where(eq(courseEnrollments.id, enrollment.id));
+
+  revalidatePath(`/staff/courses/${parsed.data.courseId}`);
+  revalidatePath("/staff/monitoring");
+  revalidatePath("/learner/courses");
+
+  return { ok: true, message: "Слушатель удален с курса" };
 }
 
 export async function upsertLecture(input: {
@@ -809,7 +870,7 @@ export async function getCourseByIdForStaff(courseId: string) {
     .select({ id: users.id, fullName: users.fullName, email: users.email, status: courseEnrollments.status })
     .from(courseEnrollments)
     .innerJoin(users, eq(users.id, courseEnrollments.learnerId))
-    .where(eq(courseEnrollments.courseId, course.id));
+    .where(and(eq(courseEnrollments.courseId, course.id), inArray(courseEnrollments.status, ["active", "completed"])));
 
   return { course, teachers, learners };
 }
@@ -1247,7 +1308,12 @@ export async function searchAssignableUsersForAdmin(input: {
       : await db
           .select({ id: courseEnrollments.learnerId })
           .from(courseEnrollments)
-          .where(eq(courseEnrollments.courseId, parsedCourseId.data));
+          .where(
+            and(
+              eq(courseEnrollments.courseId, parsedCourseId.data),
+              inArray(courseEnrollments.status, ["active", "completed"])
+            )
+          );
 
   const assignedIds = alreadyAssigned.map((item) => item.id);
   const roleFilter =

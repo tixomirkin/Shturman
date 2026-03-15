@@ -5,6 +5,7 @@ import { getLearnerCourseDetails, startTestAttempt } from "@/app/(protected)/lea
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { enrollmentStatusLabel } from "@/lib/lms/labels";
 
 export default async function LearnerCourseDetailsPage({
   params,
@@ -21,8 +22,21 @@ export default async function LearnerCourseDetailsPage({
   return (
     <div className="space-y-6">
       <div className="space-y-2">
-        <h1 className="text-2xl font-semibold">{course.courseTitle}</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-2xl font-semibold">{course.courseTitle}</h1>
+          <Badge variant={course.enrollmentStatus === "completed" ? "outline" : "secondary"}>
+            {enrollmentStatusLabel(course.enrollmentStatus)}
+          </Badge>
+          <Badge variant={course.progressPercent >= 100 ? "default" : "secondary"}>
+            {course.progressPercent}%
+          </Badge>
+        </div>
         <p className="text-sm text-muted-foreground">{course.courseDescription ?? "Описание не заполнено"}</p>
+        {course.enrollmentStatus === "completed" ? (
+          <p className="text-sm text-muted-foreground">
+            Курс завершен. Материалы и результаты остаются доступными для просмотра.
+          </p>
+        ) : null}
       </div>
 
       <section className="space-y-3">
