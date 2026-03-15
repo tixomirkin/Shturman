@@ -97,6 +97,36 @@ export type MonitoringCourseSummary = {
   avgFinalScore: number;
 };
 
+export type CoursePerformanceColumn = {
+  id: string;
+  title: string;
+  type: "lecture" | "test";
+  orderIndex: number;
+};
+
+export type CoursePerformanceLearnerRow = {
+  learnerId: string;
+  fullName: string;
+  email: string;
+  avatarUrl: string | null;
+  enrollmentStatus: "active" | "completed" | "removed";
+  progressPercent: number;
+  averageScore: number | null;
+  lectureStatuses: Record<string, "not_started" | "in_progress" | "completed">;
+  testStatuses: Record<string, "not_started" | "submitted" | "failed" | "passed">;
+};
+
+export type CoursePerformanceReport = {
+  courseId: string;
+  courseTitle: string;
+  learnersCount: number;
+  completedEnrollments: number;
+  avgProgressPercent: number;
+  avgFinalScore: number;
+  columns: CoursePerformanceColumn[];
+  learners: CoursePerformanceLearnerRow[];
+};
+
 export type ActionResult = {
   ok: boolean;
   message: string;

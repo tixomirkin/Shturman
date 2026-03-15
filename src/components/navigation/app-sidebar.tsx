@@ -77,7 +77,7 @@ export function AppSidebar({ initialUser }: { initialUser: AuthUser }) {
   const staffNav: NavItem[] = [
     { href: "/staff/dashboard", label: "Дашборд", icon: LayoutDashboard },
     { href: "/staff/courses", label: "Курсы", icon: ClipboardCheck },
-    { href: "/staff/monitoring", label: "Мониторинг", icon: ShieldCheck },
+    { href: "/staff/monitoring", label: "Успеваемость", icon: ShieldCheck },
     { href: "/staff/review", label: "Проверка", icon: ShieldCheck },
     { href: "/profile", label: "Профиль", icon: UserCog },
   ];

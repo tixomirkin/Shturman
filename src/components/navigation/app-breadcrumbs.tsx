@@ -19,7 +19,7 @@ const LABELS: Record<string, string> = {
   courses: "Курсы",
   lectures: "Лекции",
   tests: "Тесты",
-  monitoring: "Мониторинг",
+  monitoring: "Успеваемость",
   review: "Проверка",
   users: "Пользователи",
   profile: "Профиль",

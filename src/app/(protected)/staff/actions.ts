@@ -3,7 +3,7 @@
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 
-import { and, count, desc, eq, ilike, inArray, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, notInArray, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 import { db } from "@/db";
@@ -13,6 +13,7 @@ import {
   courseTeachers,
   courses,
   lectureFiles,
+  lectureProgress,
   lectures,
   questionOptions,
   testAnswers,
@@ -34,6 +35,7 @@ import {
 import { isAdmin } from "@/lib/lms/permissions";
 import type {
   ActionResult,
+  CoursePerformanceReport,
   CourseContentBlock,
   LectureFileItem,
   MonitoringCourseSummary,
@@ -794,6 +796,262 @@ export async function getCourseMonitoring(courseId?: string): Promise<Monitoring
       };
     })
   );
+}
+
+export async function getCoursePerformanceReport(courseId?: string): Promise<CoursePerformanceReport | null> {
+  const user = await requireStaffUser();
+
+  const availableCourses = isAdmin(user)
+    ? await db.select({ id: courses.id, title: courses.title }).from(courses).orderBy(asc(courses.title))
+    : await db
+        .select({ id: courses.id, title: courses.title })
+        .from(courses)
+        .innerJoin(courseTeachers, eq(courseTeachers.courseId, courses.id))
+        .where(eq(courseTeachers.teacherId, user.id))
+        .orderBy(asc(courses.title));
+
+  const selectedCourseId = courseId ?? availableCourses[0]?.id;
+
+  if (!selectedCourseId) {
+    return null;
+  }
+
+  const parsedCourseId = uuidSchema.safeParse(selectedCourseId);
+
+  if (!parsedCourseId.success) {
+    return null;
+  }
+
+  await canAccessCourseByRole(parsedCourseId.data);
+
+  const course = availableCourses.find((item) => item.id === parsedCourseId.data);
+
+  if (!course) {
+    return null;
+  }
+
+  const [learnersCountRow] = await db
+    .select({ count: count() })
+    .from(courseEnrollments)
+    .where(and(eq(courseEnrollments.courseId, course.id), inArray(courseEnrollments.status, ["active", "completed"])));
+
+  const [completedCountRow] = await db
+    .select({ count: count() })
+    .from(courseEnrollments)
+    .where(and(eq(courseEnrollments.courseId, course.id), eq(courseEnrollments.status, "completed")));
+
+  const avgProgressRows = await db
+    .select({ avgProgress: sql<number>`coalesce(avg(${courseEnrollments.progressPercent}), 0)::float` })
+    .from(courseEnrollments)
+    .where(and(eq(courseEnrollments.courseId, course.id), inArray(courseEnrollments.status, ["active", "completed"])));
+
+  const avgScoreRows = await db
+    .select({ avgScore: sql<number>`coalesce(avg(${testAttempts.finalScore}), 0)::float` })
+    .from(testAttempts)
+    .innerJoin(courseEnrollments, eq(courseEnrollments.id, testAttempts.courseEnrollmentId))
+    .innerJoin(tests, eq(tests.id, testAttempts.testId))
+    .where(
+      and(
+        eq(tests.courseId, course.id),
+        eq(testAttempts.status, "graded"),
+        inArray(courseEnrollments.status, ["active", "completed"])
+      )
+    );
+
+  const lectureColumns = await db
+    .select({
+      id: lectures.id,
+      title: lectures.title,
+      orderIndex: courseContentOrder.orderIndex,
+    })
+    .from(lectures)
+    .innerJoin(
+      courseContentOrder,
+      and(eq(courseContentOrder.lectureId, lectures.id), eq(courseContentOrder.courseId, lectures.courseId))
+    )
+    .where(and(eq(lectures.courseId, course.id), eq(lectures.publicationStatus, "published")))
+    .orderBy(asc(courseContentOrder.orderIndex));
+
+  const testColumns = await db
+    .select({
+      id: tests.id,
+      title: tests.title,
+      orderIndex: courseContentOrder.orderIndex,
+      passingScorePercent: tests.passingScorePercent,
+    })
+    .from(tests)
+    .innerJoin(
+      courseContentOrder,
+      and(eq(courseContentOrder.testId, tests.id), eq(courseContentOrder.courseId, tests.courseId))
+    )
+    .where(and(eq(tests.courseId, course.id), eq(tests.isPublished, true)))
+    .orderBy(asc(courseContentOrder.orderIndex));
+
+  const columns = [
+    ...lectureColumns.map((lecture) => ({ ...lecture, type: "lecture" as const })),
+    ...testColumns.map((test) => ({ id: test.id, title: test.title, orderIndex: test.orderIndex, type: "test" as const })),
+  ]
+    .sort((left, right) => left.orderIndex - right.orderIndex);
+
+  const learners = await db
+    .select({
+      learnerId: users.id,
+      fullName: users.fullName,
+      email: users.email,
+      avatarUrl: users.avatarUrl,
+      enrollmentStatus: courseEnrollments.status,
+      progressPercent: courseEnrollments.progressPercent,
+      enrollmentId: courseEnrollments.id,
+    })
+    .from(courseEnrollments)
+    .innerJoin(users, eq(users.id, courseEnrollments.learnerId))
+    .where(and(eq(courseEnrollments.courseId, course.id), inArray(courseEnrollments.status, ["active", "completed"])))
+    .orderBy(asc(users.fullName));
+
+  const lectureProgressRows =
+    learners.length > 0 && lectureColumns.length > 0
+      ? await db
+          .select({
+            learnerId: lectureProgress.learnerId,
+            lectureId: lectureProgress.lectureId,
+            status: lectureProgress.status,
+          })
+          .from(lectureProgress)
+          .where(
+            and(
+              inArray(
+                lectureProgress.learnerId,
+                learners.map((learner) => learner.learnerId)
+              ),
+              inArray(
+                lectureProgress.lectureId,
+                lectureColumns.map((lecture) => lecture.id)
+              )
+            )
+          )
+      : [];
+
+  const testAttemptRows =
+    learners.length > 0 && testColumns.length > 0
+      ? await db
+          .select({
+            learnerId: testAttempts.learnerId,
+            testId: testAttempts.testId,
+            status: testAttempts.status,
+            finalScore: testAttempts.finalScore,
+          })
+          .from(testAttempts)
+          .where(
+            and(
+              inArray(
+                testAttempts.learnerId,
+                learners.map((learner) => learner.learnerId)
+              ),
+              inArray(
+                testAttempts.testId,
+                testColumns.map((test) => test.id)
+              )
+            )
+          )
+      : [];
+
+  const learnerScoreRows =
+    learners.length > 0
+      ? await db
+          .select({
+            learnerId: testAttempts.learnerId,
+            avgScore: sql<number>`coalesce(avg(${testAttempts.finalScore}), 0)::float`,
+          })
+          .from(testAttempts)
+          .innerJoin(tests, eq(tests.id, testAttempts.testId))
+          .where(
+            and(
+              eq(tests.courseId, course.id),
+              eq(testAttempts.status, "graded"),
+              inArray(
+                testAttempts.learnerId,
+                learners.map((learner) => learner.learnerId)
+              )
+            )
+          )
+          .groupBy(testAttempts.learnerId)
+      : [];
+
+  const lectureStatusMap = new Map<string, "not_started" | "in_progress" | "completed">();
+
+  for (const row of lectureProgressRows) {
+    lectureStatusMap.set(`${row.learnerId}:${row.lectureId}`, row.status);
+  }
+
+  const learnerAverageScores = new Map<string, number>();
+
+  for (const row of learnerScoreRows) {
+    learnerAverageScores.set(row.learnerId, Number(row.avgScore.toFixed(2)));
+  }
+
+  const testMetadata = new Map(
+    testColumns.map((test) => [
+      test.id,
+      { passingScorePercent: test.passingScorePercent ? Number(test.passingScorePercent) : null },
+    ])
+  );
+
+  const testStatusMap = new Map<string, "not_started" | "submitted" | "failed" | "passed">();
+
+  for (const learner of learners) {
+    for (const test of testColumns) {
+      const attempts = testAttemptRows.filter(
+        (attempt) => attempt.learnerId === learner.learnerId && attempt.testId === test.id
+      );
+
+      let status: "not_started" | "submitted" | "failed" | "passed" = "not_started";
+
+      if (attempts.some((attempt) => attempt.status === "submitted")) {
+        status = "submitted";
+      } else {
+        const gradedAttempts = attempts.filter(
+          (attempt): attempt is typeof attempt & { finalScore: string } =>
+            attempt.status === "graded" && attempt.finalScore !== null
+        );
+
+        if (gradedAttempts.length > 0) {
+          const bestScore = Math.max(...gradedAttempts.map((attempt) => Number(attempt.finalScore)));
+          const passingScorePercent = testMetadata.get(test.id)?.passingScorePercent ?? null;
+          status = passingScorePercent === null || bestScore >= passingScorePercent ? "passed" : "failed";
+        }
+      }
+
+      testStatusMap.set(`${learner.learnerId}:${test.id}`, status);
+    }
+  }
+
+  return {
+    courseId: course.id,
+    courseTitle: course.title,
+    learnersCount: Number(learnersCountRow?.count ?? 0),
+    completedEnrollments: Number(completedCountRow?.count ?? 0),
+    avgProgressPercent: Math.round(avgProgressRows[0]?.avgProgress ?? 0),
+    avgFinalScore: Number((avgScoreRows[0]?.avgScore ?? 0).toFixed(2)),
+    columns,
+    learners: learners.map((learner) => ({
+      learnerId: learner.learnerId,
+      fullName: learner.fullName,
+      email: learner.email,
+      avatarUrl: learner.avatarUrl ? `/api/avatars/${learner.learnerId}` : null,
+      enrollmentStatus: learner.enrollmentStatus,
+      progressPercent: learner.progressPercent,
+      averageScore: learnerAverageScores.get(learner.learnerId) ?? null,
+      lectureStatuses: Object.fromEntries(
+        lectureColumns.map((lecture) => [
+          lecture.id,
+          lectureStatusMap.get(`${learner.learnerId}:${lecture.id}`) ?? "not_started",
+        ])
+      ),
+      testStatuses: Object.fromEntries(
+        testColumns.map((test) => [test.id, testStatusMap.get(`${learner.learnerId}:${test.id}`) ?? "not_started"])
+      ),
+    })),
+  };
 }
 
 export async function createUserByAdmin(input: {
