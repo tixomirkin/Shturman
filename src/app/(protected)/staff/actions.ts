@@ -861,18 +861,34 @@ export async function getCourseByIdForStaff(courseId: string) {
   }
 
   const teachers = await db
-    .select({ id: users.id, fullName: users.fullName, email: users.email })
+    .select({ id: users.id, fullName: users.fullName, email: users.email, avatarUrl: users.avatarUrl })
     .from(courseTeachers)
     .innerJoin(users, eq(users.id, courseTeachers.teacherId))
     .where(eq(courseTeachers.courseId, course.id));
 
   const learners = await db
-    .select({ id: users.id, fullName: users.fullName, email: users.email, status: courseEnrollments.status })
+    .select({
+      id: users.id,
+      fullName: users.fullName,
+      email: users.email,
+      avatarUrl: users.avatarUrl,
+      status: courseEnrollments.status,
+    })
     .from(courseEnrollments)
     .innerJoin(users, eq(users.id, courseEnrollments.learnerId))
     .where(and(eq(courseEnrollments.courseId, course.id), inArray(courseEnrollments.status, ["active", "completed"])));
 
-  return { course, teachers, learners };
+  return {
+    course,
+    teachers: teachers.map((teacher) => ({
+      ...teacher,
+      avatarUrl: teacher.avatarUrl ? `/api/avatars/${teacher.id}` : null,
+    })),
+    learners: learners.map((learner) => ({
+      ...learner,
+      avatarUrl: learner.avatarUrl ? `/api/avatars/${learner.id}` : null,
+    })),
+  };
 }
 
 export async function getCourseContentTimeline(courseId: string): Promise<CourseContentBlock[]> {

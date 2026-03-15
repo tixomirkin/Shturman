@@ -11,11 +11,13 @@ import {
   enrollLearner,
   moveCourseContentBlock,
   searchAssignableUsersForAdmin,
+  unenrollLearner,
   updateCourse,
   upsertLecture,
   upsertTest,
 } from "@/app/(protected)/staff/actions";
 import { MarkdownEditor } from "@/components/forms/markdown-editor";
+import { UserAvatar } from "@/components/ui/user-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,7 +38,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { courseStatusLabel } from "@/lib/lms/labels";
+import { courseStatusLabel, enrollmentStatusLabel } from "@/lib/lms/labels";
 import type { CourseContentBlock } from "@/lib/lms/types";
 
 type CourseData = {
@@ -123,8 +125,14 @@ export function CourseContentManager({
 }: {
   course: CourseData;
   contentBlocks: CourseContentBlock[];
-  teachers: { id: string; fullName: string; email: string }[];
-  learners: { id: string; fullName: string; email: string; status: string }[];
+  teachers: { id: string; fullName: string; email: string; avatarUrl?: string | null }[];
+  learners: {
+    id: string;
+    fullName: string;
+    email: string;
+    avatarUrl?: string | null;
+    status: "active" | "completed" | "removed" | string;
+  }[];
   canManageAssignments: boolean;
 }) {
   const router = useRouter();
@@ -142,6 +150,7 @@ export function CourseContentManager({
   const [learnerQuery, setLearnerQuery] = useState("");
   const [teacherOptions, setTeacherOptions] = useState<AssignableUser[]>([]);
   const [learnerOptions, setLearnerOptions] = useState<AssignableUser[]>([]);
+  const [currentLearners, setCurrentLearners] = useState(learners);
   const [selectedTeacherId, setSelectedTeacherId] = useState("");
   const [selectedLearnerId, setSelectedLearnerId] = useState("");
   const [isTeacherSearchPending, setIsTeacherSearchPending] = useState(false);
@@ -156,6 +165,10 @@ export function CourseContentManager({
   function onError(message: string) {
     toast.error(message);
   }
+
+  useEffect(() => {
+    setCurrentLearners(learners);
+  }, [learners]);
 
   useEffect(() => {
     if (!teachersOpen || !canManageAssignments) {
@@ -314,8 +327,16 @@ export function CourseContentManager({
                 <div className="space-y-3">
                   <div className="space-y-2 text-sm">
                     {teachers.map((teacher) => (
-                      <div key={teacher.id} className="rounded-md border p-2">
-                        {teacher.fullName} ({teacher.email})
+                      <div key={teacher.id} className="flex items-center gap-3 rounded-xl border border-border/70 p-3">
+                        <UserAvatar
+                          fullName={teacher.fullName}
+                          avatarUrl={teacher.avatarUrl}
+                          className="size-10 rounded-xl"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate font-medium">{teacher.fullName}</p>
+                          <p className="truncate text-xs text-muted-foreground">{teacher.email}</p>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -369,30 +390,104 @@ export function CourseContentManager({
               <DialogTrigger asChild>
                 <Button variant="outline">Слушатели</Button>
               </DialogTrigger>
-              <DialogContent>
+              <DialogContent className="sm:max-w-2xl">
                 <DialogHeader>
                   <DialogTitle>Слушатели курса</DialogTitle>
+                  <DialogDescription>Управляйте текущими участниками курса и добавляйте новых слушателей.</DialogDescription>
                 </DialogHeader>
-                <div className="space-y-3">
-                  <div className="space-y-2 text-sm">
-                    {learners.map((learner) => (
-                      <div key={learner.id} className="rounded-md border p-2">
-                        {learner.fullName} ({learner.email})
-                      </div>
-                    ))}
+                <div className="space-y-5">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-medium">Текущие слушатели</p>
+                      <Badge variant="secondary">{currentLearners.length}</Badge>
+                    </div>
+                    <div className="space-y-2">
+                      {currentLearners.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-border/70 px-4 py-6 text-sm text-muted-foreground">
+                          На курс пока никто не зачислен.
+                        </div>
+                      ) : (
+                        currentLearners.map((learner) => (
+                          <div
+                            key={learner.id}
+                            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/20 p-3"
+                          >
+                            <div className="flex min-w-0 items-center gap-3">
+                              <UserAvatar
+                                fullName={learner.fullName}
+                                avatarUrl={learner.avatarUrl}
+                                className="size-11 rounded-xl"
+                              />
+                              <div className="min-w-0">
+                                <p className="truncate font-medium">{learner.fullName}</p>
+                                <p className="truncate text-xs text-muted-foreground">{learner.email}</p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Badge variant={learner.status === "completed" ? "outline" : "secondary"}>
+                                {enrollmentStatusLabel(learner.status)}
+                              </Badge>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="rounded-xl"
+                                disabled={isPending}
+                                onClick={() => {
+                                  startTransition(async () => {
+                                    const result = await unenrollLearner(course.id, learner.id);
+
+                                    if (!result.ok) {
+                                      onError(result.message);
+                                      return;
+                                    }
+
+                                    setCurrentLearners((items) => items.filter((item) => item.id !== learner.id));
+                                    setLearnerOptions((items) => [
+                                      { id: learner.id, fullName: learner.fullName, email: learner.email },
+                                      ...items.filter((item) => item.id !== learner.id),
+                                    ]);
+                                    setSelectedLearnerId("");
+                                    setLearnerQuery("");
+                                    toast.success(result.message);
+                                    router.refresh();
+                                  });
+                                }}
+                              >
+                                Удалить
+                              </Button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
                   </div>
 
                   <form
-                    className="space-y-2"
+                    className="space-y-3 rounded-2xl border border-border/70 bg-background/70 p-4"
                     action={(formData) => {
                       startTransition(async () => {
-                        const result = await enrollLearner(course.id, String(formData.get("learnerId") ?? ""));
+                        const learnerId = String(formData.get("learnerId") ?? "");
+                        const selectedLearner = learnerOptions.find((item) => item.id === learnerId);
+                        const result = await enrollLearner(course.id, learnerId);
 
-                        if (result.ok) {
-                          onSuccess(result.message, () => setLearnersOpen(false));
-                        } else {
+                        if (!result.ok) {
                           onError(result.message);
+                          return;
                         }
+
+                        if (selectedLearner) {
+                          setCurrentLearners((items) => [
+                            ...items,
+                            { ...selectedLearner, avatarUrl: null, status: "active" },
+                          ]);
+                          setLearnerOptions((items) => items.filter((item) => item.id !== selectedLearner.id));
+                        }
+
+                        setSelectedLearnerId("");
+                        setLearnerQuery("");
+                        toast.success(result.message);
+                        router.refresh();
                       });
                     }}
                   >
@@ -407,7 +502,7 @@ export function CourseContentManager({
                       options={learnerOptions}
                       isSearching={isLearnerSearchPending}
                     />
-                    <Button type="submit" className="w-full" disabled={isPending || !selectedLearnerId}>
+                    <Button type="submit" className="w-full rounded-xl" disabled={isPending || !selectedLearnerId}>
                       Зачислить
                     </Button>
                   </form>
