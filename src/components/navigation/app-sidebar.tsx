@@ -12,10 +12,12 @@ import {
   Users,
 } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
+import { SignOutButton } from "@/components/auth/sign-out-button";
+import { UserAvatar } from "@/components/ui/user-avatar";
 import {
   Sidebar,
   SidebarContent,
+  SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
   SidebarGroupLabel,
@@ -23,6 +25,7 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarSeparator,
 } from "@/components/ui/sidebar";
 import { useCurrentUser } from "@/hooks/use-current-user";
 import type { AuthUser } from "@/lib/auth/types";
@@ -86,22 +89,15 @@ export function AppSidebar({ initialUser }: { initialUser: AuthUser }) {
   return (
     <Sidebar collapsible="icon" variant="inset">
       <SidebarHeader>
-        <div className="space-y-2 rounded-md border border-sidebar-border p-3 group-data-[collapsible=icon]:p-2">
-          <div className="flex items-center gap-2 group-data-[collapsible=icon]:justify-center">
-            <div className="flex size-7 items-center justify-center rounded-md bg-primary/15 text-xs font-bold text-primary">
+        <div className="rounded-2xl border border-sidebar-border/70 bg-sidebar-accent/50 p-3 shadow-sm group-data-[collapsible=icon]:p-2">
+          <div className="flex items-center gap-3 group-data-[collapsible=icon]:justify-center">
+            <div className="flex size-9 items-center justify-center rounded-2xl bg-primary text-sm font-bold text-primary-foreground shadow-sm">
               S
             </div>
-            <p className="text-sm font-semibold group-data-[collapsible=icon]:hidden">Shturman LMS</p>
-          </div>
-          <p className="text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
-            {resolvedUser.fullName}
-          </p>
-          <div className="flex flex-wrap gap-1 group-data-[collapsible=icon]:hidden">
-            {resolvedUser.roles.map((role) => (
-              <Badge key={role} variant="secondary" className="text-[10px]">
-                {roleLabel(role)}
-              </Badge>
-            ))}
+            <div className="min-w-0 group-data-[collapsible=icon]:hidden">
+              <p className="text-sm font-semibold">Shturman LMS</p>
+              <p className="text-xs text-muted-foreground">Система обучения</p>
+            </div>
           </div>
         </div>
       </SidebarHeader>
@@ -112,6 +108,33 @@ export function AppSidebar({ initialUser }: { initialUser: AuthUser }) {
           <NavSection title="Сотрудники" items={staffNav} />
         ) : null}
       </SidebarContent>
+
+      <SidebarSeparator />
+      <SidebarFooter>
+        <Link
+          href="/profile"
+          className="flex items-center gap-3 rounded-2xl border border-sidebar-border/70 bg-sidebar-accent/40 p-3 transition-colors hover:bg-sidebar-accent"
+        >
+          <UserAvatar
+            fullName={resolvedUser.fullName}
+            avatarUrl={resolvedUser.avatarUrl}
+            className="size-10 rounded-xl border-sidebar-border/70 group-data-[collapsible=icon]:size-9"
+          />
+          <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
+            <p className="truncate text-sm font-medium">{resolvedUser.fullName}</p>
+            <p className="truncate text-xs text-muted-foreground">
+              {resolvedUser.roles.map((role) => roleLabel(role)).join(", ")}
+            </p>
+          </div>
+        </Link>
+
+        <div className="group-data-[collapsible=icon]:hidden">
+          <SignOutButton className="w-full justify-start rounded-xl" />
+        </div>
+        <div className="hidden group-data-[collapsible=icon]:block">
+          <SignOutButton size="icon-sm" hideLabel className="w-full rounded-xl px-0" />
+        </div>
+      </SidebarFooter>
     </Sidebar>
   );
 }

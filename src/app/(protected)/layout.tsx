@@ -18,11 +18,15 @@ export default async function ProtectedLayout({
     <SidebarProvider>
       <AppSidebar initialUser={user} />
       <SidebarInset>
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur md:px-6">
-          <SidebarTrigger className="-ml-1" />
-          <AppBreadcrumbs />
+        <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-border/60 bg-background/85 px-4 backdrop-blur-xl md:px-6">
+          <SidebarTrigger className="-ml-1 rounded-xl border border-border/60 bg-background shadow-xs" />
+          <div className="min-w-0">
+            <AppBreadcrumbs />
+          </div>
         </header>
-        <div className="p-4 md:p-6">{children}</div>
+        <div className="flex-1 bg-[linear-gradient(180deg,color-mix(in_oklab,var(--background)_92%,white),var(--background))] p-4 md:p-6">
+          <div className="mx-auto w-full max-w-[1440px]">{children}</div>
+        </div>
       </SidebarInset>
     </SidebarProvider>
   );
