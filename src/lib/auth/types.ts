@@ -19,6 +19,7 @@ export type AuthUser = {
   id: string;
   email: string;
   fullName: string;
+  avatarUrl: string | null;
   roles: string[];
   security: {
     twoFactorEnabled: boolean;

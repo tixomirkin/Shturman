@@ -1,5 +1,8 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
+
 import { and, asc, count, eq, gt, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
@@ -19,6 +22,14 @@ import {
   users,
 } from "@/db/schema";
 import { verifyPassword, hashPassword } from "@/lib/auth/password";
+import {
+  ALLOWED_AVATAR_TYPES,
+  AVATAR_MAX_SIZE_BYTES,
+  AVATAR_UPLOADS_ROOT,
+  getAvatarStorageKey,
+  resolveAvatarPath,
+  sanitizeAvatarFileName,
+} from "@/lib/user-avatars";
 import { gradeQuestion } from "@/lib/lms/grading";
 import { requireCourseLearnerAccess, requireLearnerUser, requireUser } from "@/lib/lms/guards";
 import type {
@@ -627,6 +638,55 @@ export async function updateMyProfile(input: { fullName: string; email: string }
   revalidatePath("/staff/profile");
 
   return { ok: true, message: "Профиль обновлен" };
+}
+
+export async function uploadMyAvatar(formData: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const uploadedFile = formData.get("avatar");
+
+  if (!(uploadedFile instanceof File) || uploadedFile.size === 0) {
+    return { ok: false, message: "Выберите изображение для загрузки" };
+  }
+
+  if (!ALLOWED_AVATAR_TYPES.has(uploadedFile.type)) {
+    return { ok: false, message: "Допустимы JPG, PNG, WEBP и GIF" };
+  }
+
+  if (uploadedFile.size > AVATAR_MAX_SIZE_BYTES) {
+    return { ok: false, message: "Размер аватарки не должен превышать 5 МБ" };
+  }
+
+  const currentUser = await db.query.users.findFirst({
+    where: eq(users.id, user.id),
+    columns: {
+      avatarUrl: true,
+    },
+  });
+
+  const safeName = sanitizeAvatarFileName(uploadedFile.name);
+  const storageKey = getAvatarStorageKey(user.id, `${Date.now()}-${randomUUID()}-${safeName}`);
+
+  await mkdir(AVATAR_UPLOADS_ROOT, { recursive: true });
+  await mkdir(resolveAvatarPath(user.id), { recursive: true });
+  await writeFile(resolveAvatarPath(storageKey), Buffer.from(await uploadedFile.arrayBuffer()));
+
+  await db
+    .update(users)
+    .set({
+      avatarUrl: storageKey,
+      updatedAt: new Date(),
+    })
+    .where(eq(users.id, user.id));
+
+  if (currentUser?.avatarUrl && currentUser.avatarUrl !== storageKey) {
+    await unlink(resolveAvatarPath(currentUser.avatarUrl)).catch(() => undefined);
+  }
+
+  revalidatePath("/profile");
+  revalidatePath("/learner/profile");
+  revalidatePath("/staff/profile");
+
+  return { ok: true, message: "Аватар обновлен" };
 }
 
 export async function changeMyPassword(input: {

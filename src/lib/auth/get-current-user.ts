@@ -40,6 +40,7 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
       id: user.id,
       email: user.email,
       fullName: user.fullName,
+      avatarUrl: user.avatarUrl ? `/api/avatars/${user.id}` : null,
       roles: roles.map((role) => role.role),
       security: {
         twoFactorEnabled: user.twoFactorEnabled,
