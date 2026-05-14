@@ -94,9 +94,3 @@ src/
     use-current-user.ts
 ```
 
-## Документация
-
-- `/Users/tixomirkin/Documents/New project/new-project/docs/product.md`
-- `/Users/tixomirkin/Documents/New project/new-project/docs/learning-flow.md`
-- `/Users/tixomirkin/Documents/New project/new-project/docs/architecture.md`
-- `/Users/tixomirkin/Documents/New project/new-project/docs/security-auth.md`
